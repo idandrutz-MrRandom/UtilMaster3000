@@ -19,6 +19,8 @@ internal static class Program
     static void Main(string[] args)
     {
         ApplicationConfiguration.Initialize();
+        Kit.Style = MenuUiStyle.Instance;   // the UI kit draws in the menu's look
+        Theme.Configured += Kit.NotifyStyleChanged;   // and its controls repaint when the theme changes
 
         // Whatever goes wrong, say so and leave a log instead of vanishing.
         Application.SetUnhandledExceptionMode(UnhandledExceptionMode.CatchException);
@@ -52,7 +54,21 @@ internal static class Program
 
         // One launcher at a time. A second copy would fight the first for the
         // hotkeys (and, while building, for the program file itself).
-        using Mutex instance = new(true, InstanceName, out bool first);
+        // Replacing a copy that is closing (administrator mode switched on from inside the app): wait for it.
+        int waitIndex = Array.FindIndex(args, a => a.Equals("--wait-for", StringComparison.OrdinalIgnoreCase));
+
+        if (waitIndex >= 0 && waitIndex + 1 < args.Length && int.TryParse(args[waitIndex + 1], out int waitFor))
+            Elevation.WaitForExit(waitFor, 20_000);
+
+        // Setup > Run as administrator: this copy asks Windows once, then the administrator copy takes over.
+        // (Not when a copy already runs: a second start only has to show it.)
+        if (!Elevation.IsElevated && !Elevation.AnotherCopyRuns(InstanceName) && AppSettings.Load().RunAsAdmin)
+        {
+            if (Elevation.Relaunch(args))
+                return;
+        }
+
+        using Mutex? instance = Elevation.CreateInstanceLock(InstanceName, out bool first);
 
         if (!first)
         {
@@ -77,7 +93,7 @@ internal static class Program
             return;
         }
 
-        using EventWaitHandle show = new(false, EventResetMode.AutoReset, ShowSignalName);
+        using EventWaitHandle show = Elevation.CreateShowSignal(ShowSignalName);
         MainForm form = new();
 
         Thread listener = new(() =>
@@ -96,7 +112,7 @@ internal static class Program
 
         try
         {
-            instance.ReleaseMutex();
+            instance!.ReleaseMutex();
         }
         catch (ApplicationException)
         {

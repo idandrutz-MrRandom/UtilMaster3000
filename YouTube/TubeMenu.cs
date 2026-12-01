@@ -295,6 +295,13 @@ internal static class TubeListsMenu
             }, library.ListHas(id, video.Id)));
         }
 
+        // Videos can only be added to playlists made here: say so, and how to use a YouTube one.
+        if (YtAccount.SignedIn)
+        {
+            items.Add(new ToolStripSeparator());
+            items.Add(TubeMenu.Row("YouTube playlists: copy one in Playlists", null, () => { }, false, enabled: false));
+        }
+
         items.Add(new ToolStripSeparator());
 
         items.Add(TubeMenu.Row("New playlist...", null, () =>

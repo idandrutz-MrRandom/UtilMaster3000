@@ -1,0 +1,6 @@
+using UtilMaster3000;
+string cs = "using System;\nclass A{\nvoid F(int a){\nvar x=a*2\nif(x>3){\nConsole.WriteLine(\"big\")\n}else{\nreturn\n}\n}\n}\n";
+Console.WriteLine(CodeFormatter.Format(cs, CodeLanguage.CSharp, 2).Text);
+string lu = "local function f(a,b)\nif a!=b && a then\nprint(\"x\"..a)\nend\nfor i=1,3\nprint(i)\nend\nend\n";
+Console.WriteLine(CodeFormatter.Format(lu, CodeLanguage.Luau, 0).Text.Replace("\t", "→"));
+Console.WriteLine("[" + CodeFormatter.Complete("int x = 5", CodeLanguage.CSharp) + "][" + CodeFormatter.Complete("hello world", CodeLanguage.CSharp) + "][" + CodeFormatter.Complete("if x == 1", CodeLanguage.Luau) + "]");

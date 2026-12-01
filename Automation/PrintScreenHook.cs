@@ -49,7 +49,12 @@ internal static class ShortcutCatalog
         new("clipboard", "Clipboard history", Win, 0x56),
         new("autoclick", "Autoclicker: start / stop", 0, 0x75),
         new("macro-record", "Macro: record / stop", 0, 0x78),
-        new("macro-play", "Macro: play / stop", 0, 0x79)
+        new("macro-play", "Macro: play / stop", 0, 0x79),
+        new("code-toggle", "Code mode: on / off", Ctrl | Alt, 0x4B),
+        new("code-format", "Code mode: format selection", Ctrl | Alt, 0x46),
+        new("sticky-new", "Sticky note: new", Ctrl | Alt, 0x4E),
+        new("sticky-show", "Sticky notes: show / hide all", Ctrl | Alt | Shift, 0x4E),
+        new("dictate", "Dictation: start / stop", Ctrl | Alt, 0x44)
     };
 
     public static ShortcutBinding Get(AppSettings settings, Info info) =>

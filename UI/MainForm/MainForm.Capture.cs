@@ -140,7 +140,9 @@ public sealed partial class MainForm
                     ? settings.AcHotkeyOn
                     : id.StartsWith("macro-")
                         ? settings.MacroHotkeysOn
-                        : settings.PrintScreenKeys
+                        : id.StartsWith("code-") || id.StartsWith("sticky-") || id == "dictate"
+                            ? true
+                            : settings.PrintScreenKeys
         };
 
         ApplyShortcuts();
@@ -208,6 +210,26 @@ public sealed partial class MainForm
                 PlayMacro(null);
                 break;
 
+            case "code-toggle":
+                ToggleCodeMode();
+                break;
+
+            case "code-format":
+                FormatCodeInFront();
+                break;
+
+            case "sticky-new":
+                NewStickyNote();
+                break;
+
+            case "sticky-show":
+                ToggleStickyNotes();
+                break;
+
+            case "dictate":
+                ToggleDictation();
+                break;
+
             case "shot-area":
                 ScreenshotRegion();
                 break;
@@ -252,6 +274,7 @@ public sealed partial class MainForm
 
         bindingShortcut = id;
 
+        statusLabel.Visible = true;
         statusLabel.Text = "PRESS NEW SHORTCUT...  Esc cancels, Backspace clears";
         statusLabel.ForeColor = AccentColor;
 

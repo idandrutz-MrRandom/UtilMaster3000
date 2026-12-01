@@ -114,7 +114,7 @@ internal static class OpenAnimation
             return true;
         }
 
-        int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 200, 420);
+        int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 260, 420);
         Stopwatch clock = Stopwatch.StartNew();
         int frames = 0;
 
@@ -135,22 +135,49 @@ internal static class OpenAnimation
             timer.Dispose();
             LastFrames = frames;
 
-            // The picture now covers the spot completely: put the real window under it, let it settle,
-            // then take the picture away. They look the same, so nothing seems to change.
+            // The picture now covers the spot completely: put the real window under it and give it time to lay
+            // itself out and paint (a big window moved or maximised takes a while), then fade the picture away.
+            // They look the same, so nothing seems to change; fading it (not just removing it) hides any small difference.
+            if (form.IsDisposed)
+            {
+                ghost.Dispose();
+                return;
+            }
+
+            Place();
+
+            Stopwatch settle = Stopwatch.StartNew();
+
+            while (settle.ElapsedMilliseconds < 220)
+            {
+                Application.DoEvents();
+                Thread.Sleep(10);
+            }
+
             if (!form.IsDisposed)
             {
-                Place();
-
-                for (int i = 0; i < 4; i++)
-                {
-                    Application.DoEvents();
-                    Thread.Sleep(15);
-                }
-
+                form.Update();
                 form.Activate();
             }
 
-            ghost.Dispose();
+            Stopwatch away = Stopwatch.StartNew();
+            System.Windows.Forms.Timer fadeOut = new() { Interval = 8 };
+
+            fadeOut.Tick += (_, _) =>
+            {
+                double u = Math.Min(1.0, away.ElapsedMilliseconds / 160.0);
+
+                ghost.SetAlpha((byte)Math.Round(255 * (1 - u)));
+
+                if (u < 1.0)
+                    return;
+
+                fadeOut.Stop();
+                fadeOut.Dispose();
+                ghost.Dispose();
+            };
+
+            fadeOut.Start();
         };
 
         timer.Start();

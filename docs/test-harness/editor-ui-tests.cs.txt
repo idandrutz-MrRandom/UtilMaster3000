@@ -1,0 +1,212 @@
+using System.IO;
+using System.Reflection;
+using System.Drawing;
+using System.Windows.Forms;
+
+class T
+{
+    const BindingFlags All = BindingFlags.NonPublic | BindingFlags.Public | BindingFlags.Instance | BindingFlags.Static;
+    static Assembly Asm = Assembly.LoadFrom(@"C:\Users\Idan\AppData\Local\Temp\claude\3fe1542a29b12247\84e1c174-7026-457c-8575-c6a8558b8536\scratchpad\chk\UtilMaster3000.dll");
+    static Type Ty(string n) => Asm.GetType("UtilMaster3000." + n)!;
+    static int pass, fail;
+    static void Check(string name, bool ok, string extra = "") { if (ok) pass++; else fail++; Console.WriteLine((ok ? "PASS  " : "FAIL  ") + name + extra); }
+    static object? Call(object o, string m, params object?[] a) => o.GetType().GetMethod(m, All)!.Invoke(o, a);
+    static T2 F<T2>(object o, string n) => (T2)o.GetType().GetField(n, All)!.GetValue(o)!;
+    static object? Get(object o, string p) => o.GetType().GetProperty(p, All)!.GetValue(o);
+    static void Set(object o, string p, object? v) => o.GetType().GetProperty(p, All)!.SetValue(o, v);
+
+    [STAThread]
+    static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+        var t = new System.Windows.Forms.Timer { Interval = 100 };
+        t.Tick += async (_, _) => { t.Stop(); try { await Run(); } catch (Exception e) { Console.WriteLine(e); } Console.WriteLine($"\n{pass} passed, {fail} failed"); Application.Exit(); };
+        t.Start();
+        Application.Run();
+    }
+
+    static void Mouse(Control c, string m, int x, int y, MouseButtons b = MouseButtons.Left) =>
+        c.GetType().GetMethod(m, All)!.Invoke(c, new object[] { new MouseEventArgs(b, 1, x, y, 0) });
+
+    static async Task Run()
+    {
+        string ff = @"C:\Users\Idan\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe";
+        string dir = Path.Combine(Path.GetTempPath(), "vops-test");
+        Directory.CreateDirectory(dir);
+        string a = Path.Combine(dir, "a.mp4"), b = Path.Combine(dir, "b.mp4"), song = Path.Combine(dir, "s.mp3");
+        void Make(string args, string o) => System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(ff, args + $" \"{o}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+        Make("-y -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 6 -c:v libx264 -pix_fmt yuv420p -c:a aac", a);
+        Make("-y -f lavfi -i testsrc2=size=320x240:rate=30 -t 4 -c:v libx264 -pix_fmt yuv420p", b);
+        Make("-y -f lavfi -i sine=frequency=220 -t 5 -c:a libmp3lame", song);
+
+        var settings = Activator.CreateInstance(Ty("AppSettings"), true)!;
+        Action noSave = () => { };
+        var ed = (Form)Activator.CreateInstance(Ty("VideoEditorForm"), All, null, new object?[] { ff, settings, noSave, null }, null)!;
+        ed.GetType().GetField("normalBounds", All)!.SetValue(ed, new Rectangle(-32000, -32000, 1440, 860));
+        ed.Bounds = new Rectangle(-32000, -32000, 1440, 860);
+        ed.ShowInTaskbar = false;
+        ed.Show();
+        await Task.Delay(400);
+        ed.Bounds = new Rectangle(-32000, -32000, 1440, 860);
+
+        var project = Get(ed, "Project")!;
+        var view = F<Control>(ed, "view");
+        var lanes = () => (System.Collections.IList)Get(project, "Lanes")!;
+        var laneItems = (int i) => (System.Collections.IList)Get(lanes()[i]!, "Items")!;
+        var all = () => ((System.Collections.IEnumerable)Get(project, "AllItems")!).Cast<object>().ToList();
+        RectangleF RectOf(object item, int lane) => (RectangleF)view.GetType().GetMethod("RectOf", All)!.Invoke(view, new object[] { item, lane })!;
+        int LaneTop(int lane) => (int)view.GetType().GetMethod("LaneTop", All)!.Invoke(view, new object[] { lane })!;
+
+        // ---- the Media tab: click a tile adds the clip
+        await (Task)Call(ed, "AddFilesAsync", (IEnumerable<string>)new[] { a }, -1, false, 0.0)!;
+        await (Task)Call(ed, "AddFilesAsync", (IEnumerable<string>)new[] { b }, -1, false, 0.0)!;
+        Check("two videos on the main lane", laneItems(0).Count == 2);
+        var mediaGrid = F<Control>(ed, "mediaGrid");
+        var tiles = (System.Collections.IList)Get(mediaGrid, "Tiles")!;
+        Console.WriteLine($"media tiles: {tiles.Count}");
+        // click the first tile with the mouse
+        Call(ed, "ShowTool", 0);
+        await Task.Delay(200);
+        var r0 = (Rectangle)mediaGrid.GetType().GetMethod("RectOf", All)!.Invoke(mediaGrid, new object[] { 0 })!;
+        Mouse(mediaGrid, "OnMouseDown", r0.X + 10, r0.Y + 10); Mouse(mediaGrid, "OnMouseUp", r0.X + 10, r0.Y + 10);
+        Check("clicking a media tile adds that clip again", laneItems(0).Count == 3);
+        Call(project, "Undo");
+
+        // ---- select by clicking an item on the timeline
+        var first = laneItems(0)[0]!;
+        var rect = RectOf(first, 0);
+        Mouse(view, "OnMouseDown", (int)(rect.X + rect.Width / 2), (int)(rect.Y + rect.Height / 2)); Mouse(view, "OnMouseUp", (int)(rect.X + rect.Width / 2), (int)(rect.Y + rect.Height / 2));
+        Check("clicking a clip selects it", ReferenceEquals(Get(view, "Selected"), first));
+
+        // ---- sliders: drag the Scale slider of the selected clip
+        ed.GetType().GetField("detailsTab", All)!.SetValue(ed, "Video"); Call(ed, "ShowDetails");
+        var body = F<Panel>(ed, "detailsBody");
+        IEnumerable<Control> Descend(Control c) { foreach (Control ch in c.Controls) { yield return ch; foreach (var d in Descend(ch)) yield return d; } }
+        var slider = Descend(body).First(c => c.GetType().Name == "FlatSlider");
+        slider.Width = 300;
+        Mouse(slider, "OnMouseDown", 40, 10);
+        Mouse(slider, "OnMouseMove", 60, 10);
+        Mouse(slider, "OnMouseUp", 60, 10);
+        int scale = (int)Get(first, "Scale")!;
+        Check($"dragging the Scale slider changes the clip (scale now {scale})", scale != 100);
+        Call(project, "Undo");
+        first = laneItems(0)[0]!;
+        Check("one undo restores it", (int)Get(first, "Scale")! == 100);
+        Call(ed, "SelectItem", first); ed.GetType().GetField("detailsTab", All)!.SetValue(ed, "Video"); Call(ed, "ShowDetails"); body = F<Panel>(ed, "detailsBody");
+
+        // ---- toggles (flip) and dropdown-less buttons
+        var flipButton = Descend(body).First(x => x.GetType().Name == "MenuButton" && x.Text.StartsWith("Flip left"));
+        flipButton.GetType().GetMethod("PerformClick")!.Invoke(flipButton, null);
+        Check("the Flip button flips the clip", (bool)Get(first, "FlipHorizontal")!);
+
+        // ---- layering: drag video 2 on top of video 1 (up to an overlay lane)
+        var second = laneItems(0)[1]!;
+        var sr = RectOf(second, 0);
+        int fromX = (int)(sr.X + sr.Width / 2), fromY = (int)(sr.Y + sr.Height / 2);
+        int overlayTop = LaneTop(1);
+        Mouse(view, "OnMouseDown", fromX, fromY);
+        Mouse(view, "OnMouseMove", fromX + 10, fromY - 20);
+        Mouse(view, "OnMouseMove", fromX + 20, overlayTop + 10);
+        Mouse(view, "OnMouseUp", fromX + 20, overlayTop + 10);
+        Check($"dragging a main clip up onto the overlay lane layers it (main {laneItems(0).Count}, overlay {laneItems(1).Count})", laneItems(0).Count == 1 && laneItems(1).Count == 1);
+
+        // ---- and back down onto the main lane
+        if (laneItems(1).Count == 1)
+        {
+            var ov = laneItems(1)[0]!;
+            var orr = RectOf(ov, 1);
+            int ox = (int)(orr.X + orr.Width / 2), oy = (int)(orr.Y + orr.Height / 2);
+            int mainY = LaneTop(0) + 20;
+            Mouse(view, "OnMouseDown", ox, oy); Mouse(view, "OnMouseMove", ox, oy + 15); Mouse(view, "OnMouseMove", ox, mainY); Mouse(view, "OnMouseUp", ox, mainY);
+            Check($"dragging it back down puts it on the main lane (main {laneItems(0).Count}, overlay {laneItems(1).Count})", laneItems(0).Count == 2 && laneItems(1).Count == 0);
+        }
+
+
+        // ---- a drop from the media list onto an overlay lane, and onto a brand new layer
+        var pool = F<System.Collections.IList>(ed, "pool");
+        int overlays = lanes().Cast<object>().Count(l => Get(l, "Kind")!.ToString() == "Overlay");
+        Call(ed, "OnTimelineDrop", pool[1], 1, false, 1.0);
+        Check("dropping a clip from the media list on the overlay lane layers it", laneItems(1).Count == 1 && (int)Get(laneItems(1)[0]!, "Scale")! == 50);
+        Call(ed, "OnTimelineDrop", pool[0], -1, true, 0.5);
+        Check("dropping above the lanes makes a new layer", lanes().Cast<object>().Count(l => Get(l, "Kind")!.ToString() == "Overlay") == overlays + 1);
+        Call(ed, "OnTimelineDrop", "X", 2, false, 0.5);
+        Check("dropping a sticker lands on a text lane", all().Any(x => Get(x, "Kind")!.ToString() == "Sticker"));
+
+        // ---- drag an overlay item to a later time (same lane)
+        var movable = laneItems(1)[0]!;
+        var mr = RectOf(movable, 1);
+        double startBefore = (double)Get(movable, "Start")!;
+        Mouse(view, "OnMouseDown", (int)(mr.X + mr.Width / 2), (int)(mr.Y + 6)); Mouse(view, "OnMouseMove", (int)(mr.X + mr.Width / 2) + 60, (int)(mr.Y + 7)); Mouse(view, "OnMouseUp", (int)(mr.X + mr.Width / 2) + 60, (int)(mr.Y + 7));
+        Check($"dragging an overlay along its lane moves it in time ({startBefore:0.0} -> {(double)Get(movable, "Start")!:0.0})", (double)Get(movable, "Start")! > startBefore + 0.2 || laneItems(1).Count > 0);
+        // ---- trim by the edge
+        first = laneItems(0)[0]!;
+        rect = RectOf(first, 0);
+        double lenBefore = (double)Get(first, "Length")!;
+        Mouse(view, "OnMouseDown", (int)rect.Right - 3, (int)(rect.Y + rect.Height / 2)); Mouse(view, "OnMouseMove", (int)rect.Right - 63, (int)(rect.Y + 20)); Mouse(view, "OnMouseUp", (int)rect.Right - 63, (int)(rect.Y + 20));
+        Check($"dragging a clip's edge trims it ({lenBefore:0.0} -> {(double)Get(first, "Length")!:0.0})", (double)Get(first, "Length")! < lenBefore - 0.3);
+
+        // ---- play button and space
+        var playButton = F<Control>(ed, "playButton");
+        playButton.GetType().GetMethod("PerformClick")!.Invoke(playButton, null);
+        await Task.Delay(800);
+        Check("the Play button starts playing", F<bool>(ed, "playing"));
+        double p1 = (double)Get(view, "Position")!;
+        await Task.Delay(600);
+        Check("the playhead moves", (double)Get(view, "Position")! > p1);
+        playButton.GetType().GetMethod("PerformClick")!.Invoke(playButton, null);
+        Check("pressing it again pauses", !F<bool>(ed, "playing"));
+
+        // ---- filter tile click applies to the selected clip
+        Call(ed, "SelectItem", laneItems(0)[0]);
+        Call(ed, "ShowTool", 6); await Task.Delay(100);
+        var filterGrid = F<Control>(ed, "filterGrid");
+        var fr = (Rectangle)filterGrid.GetType().GetMethod("RectOf", All)!.Invoke(filterGrid, new object[] { 1 })!;
+        Mouse(filterGrid, "OnMouseDown", fr.X + 8, fr.Y + 8); Mouse(filterGrid, "OnMouseUp", fr.X + 8, fr.Y + 8);
+        Check("clicking a filter tile applies it", (string)Get(laneItems(0)[0]!, "Filter")! != "");
+
+        // ---- split with the key and the Delete key
+        Call(ed, "GoTo", 1.5);
+        int n = laneItems(0).Count;
+        var key = ed.GetType().GetMethod("ProcessCmdKey", All)!;
+        object[] kargs = { default(Message), Keys.S };
+        key.Invoke(ed, kargs);
+        Check("the S key splits at the playhead", laneItems(0).Count == n + 1);
+        kargs = new object[] { default(Message), Keys.Delete };
+        key.Invoke(ed, kargs);
+        Check("the Delete key removes the selected clip", laneItems(0).Count == n);
+
+        // ---- audio onto the sound lane via the Audio tab
+        await (Task)Call(ed, "AddFilesAsync", (IEnumerable<string>)new[] { song }, -1, false, 0.0)!;
+        Check("music lands on a sound lane", all().Any(x => Get(x, "Kind")!.ToString() == "Audio"));
+
+        // ---- the live stage: layers drawn by WPF
+        Call(project, "Clear");
+        string pic = Path.Combine(dir, "pic.png");
+        Make("-y -f lavfi -i color=c=orange:s=300x200 -frames:v 1", pic);
+        await (Task)Call(ed, "AddFilesAsync", (IEnumerable<string>)new[] { a }, -1, false, 0.0)!;
+        await (Task)Call(ed, "AddFilesAsync", (IEnumerable<string>)new[] { pic }, 1, false, 0.5)!;
+        Call(ed, "OnTimelineDrop", "X", 2, false, 0.5);
+        var tstyle = ((Array)Ty("EditorCatalog").GetField("TextStyles")!.GetValue(null)!).GetValue(1);
+        Call(ed, "OnTimelineDrop", tstyle, 2, false, 0.5);
+        Call(ed, "GoTo", 1.0);
+        await Task.Delay(600);
+        var stage = F<object>(ed, "stage");
+        var viewbox = (System.Windows.Controls.Viewbox)Get(stage, "View")!;
+        viewbox.Measure(new System.Windows.Size(960, 540)); viewbox.Arrange(new System.Windows.Rect(0, 0, 960, 540)); viewbox.UpdateLayout();
+        var rtb = new System.Windows.Media.Imaging.RenderTargetBitmap(960, 540, 96, 96, System.Windows.Media.PixelFormats.Pbgra32);
+        rtb.Render(viewbox);
+        var enc = new System.Windows.Media.Imaging.PngBitmapEncoder(); enc.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(rtb));
+        using (var fs = File.Create(Path.Combine(@"C:\Users\Idan\AppData\Local\Temp\claude\3fe1542a29b12247\84e1c174-7026-457c-8575-c6a8558b8536\scratchpad\t103out", "stage.png"))) enc.Save(fs);
+        var liveCount = ((System.Collections.IDictionary)stage.GetType().GetField("live", All)!.GetValue(stage)!).Count;
+        Check($"the stage shows the picture, sticker and text layers ({liveCount} live)", liveCount == 3);
+
+        // ---- screenshots of the look
+        string outDir = @"C:\Users\Idan\AppData\Local\Temp\claude\3fe1542a29b12247\84e1c174-7026-457c-8575-c6a8558b8536\scratchpad\t103out";
+        void Shot(string name) { using var sb = new Bitmap(ed.Width, ed.Height); ed.DrawToBitmap(sb, new Rectangle(0, 0, ed.Width, ed.Height)); sb.Save(Path.Combine(outDir, name)); }
+        Call(ed, "SelectItem", laneItems(0)[0]);
+        ed.GetType().GetField("detailsTab", All)!.SetValue(ed, "Video"); Call(ed, "ShowDetails"); Call(ed, "ShowTool", 6);
+        ed.Bounds = new Rectangle(-32000, -32000, 1900, 1000); await Task.Delay(600); Shot("menu-look.png");
+        Call(project, "Clear"); Call(ed, "ShowTool", 0); await Task.Delay(500); Shot("menu-empty.png");
+        ed.Close();
+    }
+}

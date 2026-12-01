@@ -592,6 +592,12 @@ internal sealed class TubeClient : Form
         grid.Dock = DockStyle.Fill;
         grid.ItemActivated += (_, _) => ActivateSelected();
         grid.QuickAction += OnQuickAction;
+        grid.NearEnd += () =>
+        {
+            // Home and Subscriptions: scrolling near the end fetches the next chunk.
+            if (view is View.Home or View.Subs)
+                _ = library.LoadMoreFeedAsync(view == View.Subs);
+        };
         grid.KeyDown += OnGridKey;
         grid.IsWatchLater = id => library.IsWatchLater(id);
         grid.ContextMenuStrip = BuildContextMenu();
@@ -793,7 +799,34 @@ internal sealed class TubeClient : Form
     // NAVIGATION (with back / forward)
     // --------------------------------------------------
 
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    // The page changes with nothing painted in between (showing and hiding its parts one by one used to flash the bare
+    // background picture for a moment), then everything is drawn once.
     private void Go(View target, string? query = null, bool record = true)
+    {
+        if (!content.IsHandleCreated)
+        {
+            GoCore(target, query, record);
+            return;
+        }
+
+        SendMessage(content.Handle, 0x000B, IntPtr.Zero, IntPtr.Zero);   // WM_SETREDRAW off
+
+        try
+        {
+            GoCore(target, query, record);
+        }
+        finally
+        {
+            SendMessage(content.Handle, 0x000B, (IntPtr)1, IntPtr.Zero);
+            content.Invalidate(true);
+            content.Update();
+        }
+    }
+
+    private void GoCore(View target, string? query, bool record)
     {
         if (record)
         {
@@ -809,6 +842,10 @@ internal sealed class TubeClient : Form
         }
 
         view = target;
+
+        // The sidebar answers the click at once; the page behind it takes a moment to build.
+        sidebar.Active = SideKeys.FirstOrDefault(s => s.View == view).Key;
+        sidebar.Update();
 
         if (target == View.Search && query != null)
         {
@@ -2235,6 +2272,26 @@ internal sealed class TubeClient : Form
         };
 
         playlistBar.SaveAllClicked += SavePlaylistOffline;
+
+        // A YouTube playlist can not be added to from here, so it can be copied into a playlist of your own.
+        playlistBar.CopyClicked += () =>
+        {
+            if (playlistResults.Count == 0)
+                return;
+
+            string? name = TubePrompt.Ask(this, "Copy to my playlists", "Name of your copy:", playlistTitle.Length > 0 ? playlistTitle : "Copied playlist");
+
+            if (name == null)
+                return;
+
+            LocalPlaylist made = library.CreateList(name);
+            int added = library.AddManyToList(made.Id, playlistResults);
+            activeListId = made.Id;
+            playlistTab = PlaylistHeader.Tab.Mine;
+            RefreshView();
+            RefreshPlaylistHeader();
+            SetMessage($"Copied {added} videos into \"{made.Name}\": you can add more with the + button.", 8);
+        };
         playlistBar.LoadLink += text => _ = LoadPlaylistAsync(text);
         playlistBar.SignInClicked += SignIn;
         playlistBar.RefreshClicked += () => _ = LoadMyPlaylistsAsync(force: true);
@@ -3328,7 +3385,7 @@ internal sealed class VideoGrid : Control
 
     private string LookOf(TubeVideo v) =>
         $"{v.State}|{(int)v.Progress}|{v.Watched}|{v.Keep}|{(int)(v.Position / 5)}|" +
-        $"{Status(v).Item1}|{IsWatchLater(v.Id)}|{ThumbCache.TryGet(v.Id) != null}";
+        $"{Status(v).Item1}|{IsWatchLater(v.Id)}|{ThumbCache.Has(v.Id)}";
 
     private int focusIndex = -1;
     private int anchorIndex = -1;
@@ -3340,6 +3397,9 @@ internal sealed class VideoGrid : Control
 
     /// <summary>A button on a card was clicked ("later" or "save").</summary>
     public event Action<TubeVideo, string>? QuickAction;
+
+    /// <summary>The list is scrolled to within a screen or two of its end (or is too short to scroll): more can be loaded.</summary>
+    public event Action? NearEnd;
 
     /// <summary>Show each video's note (e.g. "Watched 2 h ago") instead of the hint.</summary>
     public bool ShowNotes { get; set; }
@@ -3362,7 +3422,11 @@ internal sealed class VideoGrid : Control
         TabStop = true;
         BackColor = TubeTheme.Background;
 
-        bar.ValueChanged += (_, _) => Invalidate();
+        bar.ValueChanged += (_, _) =>
+        {
+            Invalidate();
+            CheckNearEnd();
+        };
         Controls.Add(bar);
     }
 
@@ -3419,7 +3483,20 @@ internal sealed class VideoGrid : Control
 
         hoverIndex = -1;
         UpdateScroll();
+        CheckNearEnd();
         Invalidate();
+    }
+
+    // Within a screen and a half of the end: the next chunk is fetched before the bottom is reached.
+    private void CheckNearEnd()
+    {
+        if (items.Count == 0 || ClientSize.Height <= 0)
+            return;
+
+        int view = ClientSize.Height;
+
+        if (ContentHeight - (bar.Value + view) < view * 3 / 2)
+            NearEnd?.Invoke();
     }
 
     public List<TubeVideo> SelectedList() =>

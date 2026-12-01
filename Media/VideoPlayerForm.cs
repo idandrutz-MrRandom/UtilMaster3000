@@ -640,6 +640,7 @@ internal sealed class VideoPlayerForm : Form
 
     private VideoPlayerForm(List<TubeVideo> playlist, int index)
     {
+        WpfLite.Prepare();
         this.playlist = playlist;
 
         Text = "UtilTube";

@@ -336,9 +336,13 @@ internal sealed class ThemedScrollBar : Control
 internal sealed class ThemedDropDown : Control
 {
     public List<string> Items { get; } = new();
+
+    /// <summary>Draw it like the menu (the menu's border, colours and corners) instead of the editor look.</summary>
+    public bool MenuLook { get; set; }
     public event EventHandler? SelectedIndexChanged;
 
     private int selected = -1;
+    private long closedAt;
 
     public int SelectedIndex
     {
@@ -362,6 +366,9 @@ internal sealed class ThemedDropDown : Control
         base.OnMouseDown(e);
 
         if (!Enabled || Items.Count == 0 || e.Button != MouseButtons.Left)
+            return;
+
+        if (Environment.TickCount64 - closedAt < 300)
             return;
 
         ContextMenuStrip menu = new()
@@ -394,7 +401,24 @@ internal sealed class ThemedDropDown : Control
             menu.Items.Add(item);
         }
 
-        menu.Closed += (_, _) => menu.BeginInvoke(new Action(menu.Dispose));
+        if (MenuLook)
+        {
+            menu.BackColor = MenuSkin.Back;
+            menu.ForeColor = MenuSkin.Strong;
+
+            foreach (ToolStripItem entry in menu.Items)
+                entry.ForeColor = MenuSkin.Strong;
+        }
+
+        menu.Closed += (_, args) =>
+        {
+            // Clicking the box again to close the list also reaches the box: remember it, so it does not reopen.
+            if (args.CloseReason == ToolStripDropDownCloseReason.AppClicked)
+                closedAt = Environment.TickCount64;
+
+            menu.BeginInvoke(new Action(menu.Dispose));
+        };
+
         menu.Show(this, new Point(0, Height));
     }
 
@@ -403,6 +427,24 @@ internal sealed class ThemedDropDown : Control
         Graphics g = e.Graphics;
         g.Clear(Parent?.BackColor ?? Color.Black);
         g.SmoothingMode = SmoothingMode.AntiAlias;
+
+        if (MenuLook)
+        {
+            // The menu's own look: its border colour, thickness and corner radius, its font colours.
+            Rectangle all = new(0, 0, Width, Height);
+            using (GraphicsPath box = MenuSkin.Round(all))
+            using (SolidBrush back = new(MenuSkin.Raised))
+                g.FillPath(back, box);
+
+            MenuSkin.Frame(g, all, Enabled ? MenuSkin.Border : Color.FromArgb(70, MenuSkin.Border), Math.Max(1, MenuSkin.Thickness / 2));
+            Color text = Enabled ? MenuSkin.Strong : Color.FromArgb(120, MenuSkin.Text);
+            TextRenderer.DrawText(g, SelectedItem as string ?? "", Font, new Rectangle(8, 0, Width - 28, Height), text,
+                TextFormatFlags.VerticalCenter | TextFormatFlags.Left | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding | TextFormatFlags.NoPrefix);
+
+            using Pen caret = new(MenuSkin.Accent, 1.6f);
+            g.DrawLines(caret, new[] { new Point(Width - 16, Height / 2 - 2), new Point(Width - 12, Height / 2 + 2), new Point(Width - 8, Height / 2 - 2) });
+            return;
+        }
 
         using GraphicsPath path = DoublePanel.RoundedPath(new Rectangle(0, 0, Width - 1, Height - 1), 5);
         using SolidBrush fill = new(Theme.Mix(StudioPalette.Back, Color.Black, 0.2f));

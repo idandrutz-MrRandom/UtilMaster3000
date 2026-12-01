@@ -8,7 +8,7 @@
     <UseWPF>true</UseWPF>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <Version>1.0.2</Version>
+    <Version>1.0.3</Version>
     <ApplicationIcon>Assets/app.ico</ApplicationIcon>
 
     <!-- Keep memory low: workstation, non-concurrent GC returns memory sooner. -->
@@ -19,8 +19,15 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <!-- The UI kit (docs/UI-LIBRARY.md): controls and motion the program is built on. -->
+    <ProjectReference Include="UtilMaster3000.Ui\UtilMaster3000.Ui.csproj" />
+    <Using Include="UtilMaster3000.Ui" />
+  </ItemGroup>
+
+  <ItemGroup>
     <!-- Used only by the "Sign in with Google" window of UtilTube. -->
     <PackageReference Include="Microsoft.Web.WebView2" Version="1.0.4314.35" />
+    <PackageReference Include="System.Speech" Version="8.0.0" />
   </ItemGroup>
 
   <ItemGroup>
@@ -31,10 +38,12 @@
 
   <ItemGroup>
     <Compile Remove="UtilMaster3000\**" />
+    <Compile Remove="UtilMaster3000.Ui\**" />
     <EmbeddedResource Remove="UtilMaster3000\**" />
     <!-- The in-app update log (About > Updates > Update log). -->
     <EmbeddedResource Include="CHANGELOG.md" />
     <EmbeddedResource Include="Assets/app.ico" LogicalName="app.ico" />
     <None Remove="UtilMaster3000\**" />
+    <None Remove="UtilMaster3000.Ui\**" />
   </ItemGroup>
 </Project>

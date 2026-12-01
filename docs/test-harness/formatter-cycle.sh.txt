@@ -1,0 +1,6 @@
+#!/bin/bash
+S=/c/Users/Idan/AppData/Local/Temp/claude/3fe1542a29b12247/84e1c174-7026-457c-8575-c6a8558b8536/scratchpad
+rm -rf $S/fcopy && mkdir $S/fcopy
+cd /c/Users/Idan/Downloads/WazzaProj/LatinToRussian && tar --exclude=./bin --exclude=./obj --exclude=./publish --exclude=./releases --exclude=./.git -cf - . | (cd $S/fcopy && tar xf -)
+cd $S/fmt && dotnet run 2>&1 | tail -6
+cd $S/fcopy && dotnet build -c Debug 2>&1 | grep -E "error|rror\(s\)" | sed 's/\[C:.*//' | sed "s|$S/fcopy/||" | sort -u | head -${1:-14}

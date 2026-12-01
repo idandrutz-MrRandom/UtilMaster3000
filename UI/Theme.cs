@@ -783,6 +783,8 @@ internal static class Theme
 
     public static Bitmap LoadWithWic(string path, int maxDimension = 1200)
     {
+        WpfLite.Prepare();
+
         using FileStream stream = new(
             path,
             FileMode.Open,

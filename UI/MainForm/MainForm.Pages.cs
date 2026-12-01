@@ -154,10 +154,20 @@ public sealed partial class MainForm
     }
 
     private void OpenTarget(string file, string? args = null) =>
-        Launch(() => Process.Start(new ProcessStartInfo(file, args ?? "")
+        Launch(() =>
         {
-            UseShellExecute = true
-        }));
+            // From an administrator copy, files and folders open at normal rights (see Setup > Run as administrator).
+            if (Elevation.IsElevated && string.IsNullOrEmpty(args))
+            {
+                Elevation.StartNormally(file);
+                return;
+            }
+
+            Process.Start(new ProcessStartInfo(file, args ?? "")
+            {
+                UseShellExecute = true
+            });
+        });
 
     private string? GetClipboardText()
     {
@@ -251,6 +261,7 @@ public sealed partial class MainForm
                 new MenuEntry(0, "\uE765", $"Typing mode: {ModeNames[(int)translator.Mode]}...", targetPage: "Typing"),
                 new MenuEntry(0, "", $"Letter conversion En -> Ru now: {OnOff(translator.Enabled)}", command: "toggle"),
                 new MenuEntry(0, "", $"Hide on focus loss: {OnOff(settings.HideOnFocusLoss)}", command: "focus-hide"),
+                CapsLockRow(),
                 new MenuEntry(0, "\uE700", $"Slide-out menus on hover: {OnOff(settings.HoverSubmenus)}",
                     run: () =>
                     {
@@ -275,6 +286,7 @@ public sealed partial class MainForm
                 MotionDelayRow("Unfold long text after", UnfoldDelayChoices, settings.UnfoldDelayMs, v => settings.UnfoldDelayMs = v,
                     "How long you rest on a row with long text before it unfolds and pushes the rows below down. \"never\" keeps rows still."),
                 new MenuEntry(0, "", $"Start with Windows: {OnOff(StartupManager.IsEnabled())}", command: "startup"),
+                AdminRow(),
                 new MenuEntry(0, "", $"Web search: {SearchEngines[EngineIndex()].Name}", command: "engine"),
                 new MenuEntry(0, "", "Reset settings", command: "reset"),
                 BackEntry()
@@ -285,6 +297,7 @@ public sealed partial class MainForm
                 Act("", "UtilMaster3000", () => Say("UtilMaster3000",
                     "A lightweight offline launcher with letter conversion En -> Ru and a pile of everyday utilities.")),
 
+                new MenuEntry(0, "", "What's new...", targetPage: "WhatsNew"),
                 new MenuEntry(0, "", $"Updates (version {Updater.Pretty(Updater.Current)})...", targetPage: "Updates"),
 
                 Act("", "Build instructions", () => Say("Build instructions",
@@ -322,6 +335,11 @@ public sealed partial class MainForm
             ["More"] = BuildMorePage(),
             ["Mode"] = BuildMenuModePage(),
             ["Tools"] = BuildToolsPage(),
+            ["Code"] = BuildCodePage(),
+            ["Sticky"] = BuildStickyPage(),
+            ["Editor"] = BuildVideoEditorPage(),
+            ["Dictation"] = BuildDictationPage(),
+            ["WhatsNew"] = BuildWhatsNewPage(),
             ["Windows"] = BuildWindowsPage()
         };
 
@@ -586,6 +604,10 @@ public sealed partial class MainForm
             new MenuEntry(0, "\uE8EF", "Calculator", targetPage: "Calc"),
             new MenuEntry(0, "\uE962", "Autoclicker", targetPage: "Auto"),
             new MenuEntry(0, "", "Macros", targetPage: "Macros"),
+            new MenuEntry(0, "", $"Code mode: {OnOff(codeMode.Live)}...", targetPage: "Code"),
+            new MenuEntry(0, "", "Sticky notes...", targetPage: "Sticky"),
+            new MenuEntry(0, "", "Video editor...", targetPage: "Editor"),
+            new MenuEntry(0, "", $"Dictation: {(dictation.Listening ? "LISTENING" : "OFF")}...", targetPage: "Dictation"),
 
             Act("", PinRowLabel(), PinLastWindow),
 

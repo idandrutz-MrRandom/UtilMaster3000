@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="Program.cs" />
+    <Compile Include="C:\Users\Idan\Downloads\WazzaProj\LatinToRussian\Media\VideoOps.cs" />
+    <Compile Include="C:\Users\Idan\Downloads\WazzaProj\LatinToRussian\Media\EditorModel.cs" />
+    <Compile Include="C:\Users\Idan\Downloads\WazzaProj\LatinToRussian\Media\EditorCatalog.cs" />
+    <Compile Include="C:\Users\Idan\Downloads\WazzaProj\LatinToRussian\Media\ProjectExport.cs" />
+  </ItemGroup>
+</Project>

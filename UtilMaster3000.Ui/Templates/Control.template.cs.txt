@@ -1,0 +1,60 @@
+// Template for a new kit control. Copy to UtilMaster3000.Ui/Controls/<Name>.cs, rename, delete this comment.
+// Rules: see UtilMaster3000.Ui/CLAUDE.md (draw only with the style, no program types, register with the attributes).
+
+using System.Drawing;
+using System.Windows.Forms;
+
+namespace UtilMaster3000.Ui;
+
+[KitComponent("Controls", "One sentence: what it is and when to use it.")]
+public sealed class Badge : KitControl
+{
+    private string text = "";
+
+    /// <summary>Raised when the badge is clicked.</summary>
+    public event Action? Clicked;
+
+    public Badge()
+    {
+        Height = S(24);
+        Cursor = Cursors.Hand;
+        Font = F(8.5f, FontStyle.Bold);
+    }
+
+    /// <summary>The words on the badge.</summary>
+    public string Label
+    {
+        get => text;
+        set
+        {
+            text = value;
+            Invalidate();
+        }
+    }
+
+    /// <summary>Example for the gallery.</summary>
+    [KitSample]
+    public static Control Sample() => new Badge { Label = "New", Width = S(80) };
+
+    // Rebuild anything cached from the style here (the control is repainted right after).
+    protected override void OnStyleChanged()
+    {
+        Height = S(24);
+        Font = F(8.5f, FontStyle.Bold);
+    }
+
+    // The background is already painted. Draw with Style.* / S(...) / Draw.* only.
+    protected override void PaintContent(Graphics g)
+    {
+        Rectangle box = new(0, 0, Width - 1, Height - 1);
+
+        Draw.FillRounded(g, box, UiColor.Mix(Style.Back, Style.Accent, 0.25f), Style.Radius);
+        Draw.Text(g, text, Font, box, Style.Strong);
+    }
+
+    protected override void OnMouseClick(MouseEventArgs e)
+    {
+        base.OnMouseClick(e);
+        Clicked?.Invoke();
+    }
+}

@@ -55,7 +55,7 @@ internal static class CloseAnimation
             if (Theme.AnimationScale >= 30)
                 return;                                  // animations are off: close at once
 
-            int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 200, 420);
+            int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 260, 420);
 
             FadeGhost? ghost = FadeGhost.TryFromScreen(form.Bounds);
 

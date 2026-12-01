@@ -63,6 +63,9 @@ internal sealed class AppSettings
 
     public bool HideOnFocusLoss { get; set; }
 
+    // Setup > Disable Caps Lock: the Caps Lock key does nothing while the program runs.
+    public bool DisableCapsLock { get; set; }
+
     /// <summary>Menus slide out beside the launcher when you rest the mouse on them.</summary>
     // How long the pointer must rest on a row before a slide-out menu opens (ms).
     public int FlyoutDelayMs { get; set; } = 1000;
@@ -183,8 +186,57 @@ internal sealed class AppSettings
     // Asked once on the very first start; installs that were already in use stay on Master.
     public int UiMode { get; set; } = 2;
 
+    // Start the app with administrator rights (one Windows question per start), so shortcuts also work
+    // while a window that runs as administrator (Task Manager...) is focused.
+    public bool RunAsAdmin { get; set; }
+
     // True once the user picked a mode (so the question is not asked again).
     public bool ModeChosen { get; set; }
+
+    // ---- Code mode: 0 = C#, 1 = Luau. Indent: 0 = tabs, 1 = 2 spaces, 2 = 4 spaces (each language has its own). ----
+    public int CodeLanguage { get; set; }
+    public int CodeIndentCSharp { get; set; } = 2;
+    public int CodeIndentLuau { get; set; }
+
+    // ---- Sticky notes (the notes themselves are in stickies.json) ----
+    // The version whose "What's new" tutorial was shown last.
+    public string SeenVersion { get; set; } = "";
+
+    public int StickyOpacityPercent { get; set; } = 96;
+    public int StickyDefaultColor { get; set; }          // 0 = the menu's theme
+    public int StickyFontSize { get; set; } = 10;
+    public bool StickyMenuFont { get; set; } = true;
+
+    // ---- Dictation: which installed recogniser, spoken punctuation, and what happens to the text ----
+    public string DictationCulture { get; set; } = "";
+    public bool DictationPunctuation { get; set; } = true;
+    public int DictationOutput { get; set; }            // 0 = type it, 1 = clipboard
+
+    // ---- Video editor ----
+    public string EditorFolder { get; set; } = "";
+    public int EditorFormat { get; set; }                 // what the editor starts with: 0 MP4, 1 GIF, 2 MP3
+    public int EditorQuality { get; set; } = 1;           // 0 small, 1 balanced, 2 high
+    public int EditorMode { get; set; }                   // the window it opens as: 0 window, 1 windowed fullscreen, 2 fullscreen player
+    public string EditorBounds { get; set; } = "";        // x,y,w,h of the window
+    public int EditorSize { get; set; }                   // export size: 0 like the first clip, 1 1080p, 2 720p, 3 480p, 4 360p
+    public int EditorTimelineHeight { get; set; } = 300;
+    public int EditorLeftWidth { get; set; } = 410;
+    public int EditorRightWidth { get; set; } = 340;
+    public bool EditorFollowPlayhead { get; set; } = true;
+
+    // The editor and the video player draw in software (no graphics-card surfaces): about 30 MB less memory.
+    public bool LightVideoWindows { get; set; } = true;
+
+    // The editor plays a small 480p copy of big clips (made in the background): much less memory and CPU while playing.
+    public bool SmoothPreview { get; set; } = true;
+    public bool EditorThumbnails { get; set; } = true;
+    public int EditorFrame { get; set; }
+    public bool EditorFill { get; set; }
+    public int EditorMaxSize { get; set; }
+    public bool EditorNormalize { get; set; }
+    public int EditorFps { get; set; } = 30;
+    public EditorLook EditorLook { get; set; } = new();   // the editor's own colours, font, background, pictures, panel layout
+    public int EditorCompressMode { get; set; } = 1;      // the last compress mode: 0 normal, 1 medium, 2 extreme
 
     // Ask GitHub for a newer version at most once a day, a little after the app starts.
     // (Only the project's public release list is read; nothing about you is sent.)

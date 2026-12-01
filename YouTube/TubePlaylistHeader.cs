@@ -30,7 +30,7 @@ internal sealed class PlaylistHeader : Panel
     public event Action<Tab>? ModeChanged;
     public event Action<string>? ListChosen;
     public event Action? NewListClicked, RenameClicked, DeleteClicked;
-    public event Action? PlayClicked, ShuffleClicked, LoopClicked, SaveAllClicked;
+    public event Action? PlayClicked, ShuffleClicked, LoopClicked, SaveAllClicked, CopyClicked;
     public event Action<string>? LoadLink;
     public event Action<SavedPlaylist>? YouTubeListChosen;
     public event Action? SignInClicked, RefreshClicked, AllPlaylistsClicked;
@@ -176,6 +176,11 @@ internal sealed class PlaylistHeader : Panel
 
         // Right to left.
         Action_("Save all", Look.Ghost, () => SaveAllClicked?.Invoke(), hasVideos);
+
+        // A YouTube playlist can be copied into one of your own (videos can only be added to your own lists here).
+        if (Mode == Tab.YouTube && viewingList)
+            Action_("Copy to my playlists", Look.Ghost, () => CopyClicked?.Invoke(), hasVideos);
+
         Action_("Loop: " + (loop ? "On" : "Off"), loop ? Look.ChipActive : Look.Ghost, () => LoopClicked?.Invoke(), true);
         Action_("Shuffle", Look.Ghost, () => ShuffleClicked?.Invoke(), hasVideos);
         Action_("Play", Look.Primary, () => PlayClicked?.Invoke(), hasVideos);

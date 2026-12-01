@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- UtilMaster3000.Ui: the UI kit the whole program is built on (see docs/UI-LIBRARY.md).
+       It knows nothing about the program: it draws with a style it is given (Kit.Style) and has no settings of its own. -->
+  <PropertyGroup>
+    <TargetFramework>net8.0-windows</TargetFramework>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <RootNamespace>UtilMaster3000.Ui</RootNamespace>
+  </PropertyGroup>
+
+</Project>

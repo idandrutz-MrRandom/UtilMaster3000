@@ -423,6 +423,9 @@ internal sealed class FlatSlider : Control
     public event EventHandler? ValueChanged;
     public event EventHandler? Committed;
 
+    /// <summary>Own colour for the filled part and the knob (null = the menu's accent).</summary>
+    public Color? AccentColor { get; set; }
+
     public Func<int, string> Format { get; set; } = v => v.ToString();
 
     public int Minimum { get => minimum; set { minimum = value; Invalidate(); } }
@@ -450,6 +453,7 @@ internal sealed class FlatSlider : Control
             ControlStyles.UserPaint |
             ControlStyles.AllPaintingInWmPaint |
             ControlStyles.OptimizedDoubleBuffer |
+            ControlStyles.SupportsTransparentBackColor |
             ControlStyles.ResizeRedraw,
             true);
 
@@ -547,7 +551,13 @@ internal sealed class FlatSlider : Control
     protected override void OnPaint(PaintEventArgs e)
     {
         Graphics g = e.Graphics;
-        g.Clear(BackColor);
+
+        // A see-through slider (the video editor over a picture) shows what is behind it.
+        if (BackColor.A < 255)
+            MenuSkin.Clear(g, this, MenuSkin.Back);
+        else
+            g.Clear(BackColor);
+
         g.SmoothingMode = SmoothingMode.AntiAlias;
 
         Rectangle track = Track;
@@ -555,7 +565,7 @@ internal sealed class FlatSlider : Control
         float fraction = (current - minimum) / (float)(maximum - minimum);
         int thumbX = track.Left + (int)(fraction * track.Width);
 
-        Color accent = Enabled ? StudioPalette.Accent : Color.FromArgb(110, 110, 110);
+        Color accent = Enabled ? AccentColor ?? StudioPalette.Accent : Color.FromArgb(110, 110, 110);
 
         using (Pen rail = new(Color.FromArgb(70, ForeColor), 4f) { StartCap = LineCap.Round, EndCap = LineCap.Round })
             g.DrawLine(rail, track.Left, mid, track.Right, mid);

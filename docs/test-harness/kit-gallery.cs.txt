@@ -1,0 +1,52 @@
+// Headless check of the UI kit: opens the gallery (every component with a sample) off-screen and saves a picture of it,
+// then prints the catalog. Needs only UtilMaster3000.Ui.dll (the program is not needed: the kit has a plain style of its own).
+// Set Kit.Style to see it in the menu's look instead (that needs the program's dll; see the editor harnesses).
+//
+//   copy kit-gallery.csproj.txt -> kit-gallery.csproj, this file -> Program.cs, put UtilMaster3000.Ui.dll in ..\chk\, then
+//   dotnet run -c Release     (writes gallery.png next to the exe)
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using UtilMaster3000.Ui;
+
+class T
+{
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr h, IntPtr hdc, uint flags);
+
+    [STAThread]
+    static void Main()
+    {
+        ApplicationConfiguration.Initialize();
+
+        Console.WriteLine(KitCatalog.Describe());
+
+        Form gallery = KitGallery.Create();
+        gallery.StartPosition = FormStartPosition.Manual;
+        gallery.Bounds = new Rectangle(-32000, -32000, 760, 640);   // never on the user's screen
+        gallery.ShowInTaskbar = false;
+        gallery.Show();
+
+        Stopwatch wait = Stopwatch.StartNew();
+
+        while (wait.ElapsedMilliseconds < 800)
+        {
+            Application.DoEvents();
+            Thread.Sleep(10);
+        }
+
+        using Bitmap picture = new(gallery.Width, gallery.Height);
+
+        using (Graphics g = Graphics.FromImage(picture))
+        {
+            IntPtr dc = g.GetHdc();
+            PrintWindow(gallery.Handle, dc, 2);
+            g.ReleaseHdc(dc);
+        }
+
+        picture.Save("gallery.png");
+        Console.WriteLine("saved gallery.png");
+
+        gallery.Close();
+    }
+}

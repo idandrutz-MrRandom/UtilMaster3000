@@ -3,14 +3,15 @@ using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Windows.Forms;
 
-namespace UtilMaster3000;
+namespace UtilMaster3000.Ui;
 
 /// <summary>
 /// A picture of a window shown as a click-through overlay whose see-through level is changed cheaply
 /// (UpdateLayeredWindow with a new alpha, no redrawing): the basis of the open and close fades.
 /// Windows composes it on the graphics card, so even a very large window fades smoothly.
 /// </summary>
-internal sealed class FadeGhost : Form
+[KitComponent("Motion", "A picture of a window shown as a click-through overlay with a cheap alpha: open / close fades and cross-fades.")]
+public sealed class FadeGhost : Form
 {
     [StructLayout(LayoutKind.Sequential)]
     private struct POINT { public int X, Y; }

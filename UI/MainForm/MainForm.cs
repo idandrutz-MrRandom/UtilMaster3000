@@ -192,6 +192,9 @@ public sealed partial class MainForm : Form
 
         settings = AppSettings.Load();
         Calc.Degrees = settings.CalcDegrees;
+        WpfLite.Light = settings.LightVideoWindows;
+        ApplyCapsLockSetting();
+        FormClosed += (_, _) => capsLock.Dispose();
         Theme.Configure(settings);
         Theme.ConfigureAssets(settings);
         ClientSize = new Size(WindowWidth, ClientSize.Height);
@@ -250,6 +253,21 @@ public sealed partial class MainForm : Form
         BuildInterface();
         InitAppearance();
         SetupTrayIcon();
+
+        // Gives freed memory back by itself while you are away (never during a recording or a playing video).
+        MemoryTrimmer.StartGuard(
+            () => IsRecording,
+            () =>
+            {
+                try
+                {
+                    return Application.OpenForms.Cast<Form>().Any(f => f is VideoPlayerForm || f is VideoEditorForm { IsPlaying: true });
+                }
+                catch (InvalidOperationException)
+                {
+                    return true;
+                }
+            });
 
         ShowPage("home");
         UpdateStatus(translator.Enabled);
@@ -536,9 +554,16 @@ public sealed partial class MainForm : Form
             SaveSettings();
             ShowPage("Guide");
         }
+        else if (ShouldShowWhatsNew())
+        {
+            // After an update: a short tutorial on what was added.
+            ShowPage("WhatsNew");
+        }
 
         if (Updater.CanSelfInstall || !Debugger.IsAttached)
             AutoCheckForUpdates();
+
+        After(1200, RestoreStickyNotes);
     }
 
     protected override void OnFormClosing(FormClosingEventArgs e)
@@ -633,6 +658,11 @@ public sealed partial class MainForm : Form
         currentPage == "Grab" ? "Tools" :
         currentPage == "Notifications" ? "Style" :
         currentPage == "Typing" ? "Setup" :
+        currentPage == "Code" ? "Tools" :
+        currentPage == "Sticky" ? "Tools" :
+        currentPage == "Editor" ? "Tools" :
+        currentPage == "WhatsNew" ? "About" :
+        currentPage == "Dictation" ? "Tools" :
         currentPage == "Pinned" ? "Tools" :
         currentPage == "Updates" ? "About" :
         currentPage == "CaptureQuality" ? "Capture" :
@@ -881,6 +911,9 @@ public sealed partial class MainForm : Form
             guideReturn = true;
 
         currentPage = page;
+
+        if (page == "Dictation" && !Dictation.Known)
+            LoadRecognisers();
         backButton.Visible = page != "home";
 
         breadcrumb.Text = page == "home"
@@ -1453,6 +1486,7 @@ public sealed partial class MainForm : Form
     {
         bindingSlot = slot;
 
+        statusLabel.Visible = true;
         statusLabel.Text = "PRESS NEW SHORTCUT...";
         statusLabel.ForeColor = AccentColor;
 
@@ -1631,6 +1665,18 @@ public sealed partial class MainForm : Form
 
         if (statusLabel.ForeColor != color)
             statusLabel.ForeColor = color;
+
+        // Nothing to say while it is off: the line only shows when the conversion is running.
+        bool show = enabled && translator.Mode != TypingMode.Off;
+
+        if (statusLabel.Visible != show)
+        {
+            statusLabel.Visible = show;
+
+            // The label is see-through, so its old text stays painted on the picture behind it until that is redrawn.
+            if (!show)
+                menuBox.Invalidate(statusLabel.Bounds);
+        }
     }
 
     // --------------------------------------------------
@@ -1896,6 +1942,9 @@ public sealed partial class MainForm : Form
 
         notification.Dispose();
         translator.Dispose();
+        codeMode.Dispose();
+        SaveStickies();
+        dictation.Dispose();
 
         base.OnFormClosed(e);
     }

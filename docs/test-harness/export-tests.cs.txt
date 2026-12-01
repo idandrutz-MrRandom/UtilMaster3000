@@ -1,0 +1,224 @@
+using System.Diagnostics;
+using UtilMaster3000;
+
+string ff = @"C:\Users\Idan\AppData\Local\Microsoft\WinGet\Links\ffmpeg.exe";
+string dir = Path.Combine(Path.GetTempPath(), "vops-test");
+Directory.CreateDirectory(dir);
+string src = Path.Combine(dir, "src.mp4"), silent = Path.Combine(dir, "silent.mp4"), song = Path.Combine(dir, "song.mp3"), pic = Path.Combine(dir, "pic.png"), green = Path.Combine(dir, "green.mp4");
+
+void Make(string a, string o) => Process.Start(new ProcessStartInfo(ff, a + $" \"{o}\"") { CreateNoWindow = true, UseShellExecute = false })!.WaitForExit();
+
+Make("-y -f lavfi -i testsrc=size=640x360:rate=25 -f lavfi -i sine=frequency=440 -t 8 -c:v libx264 -pix_fmt yuv420p -c:a aac", src);
+Make("-y -f lavfi -i testsrc2=size=320x240:rate=30 -t 3 -c:v libx264 -pix_fmt yuv420p", silent);
+Make("-y -f lavfi -i sine=frequency=220 -t 4 -c:a libmp3lame", song);
+Make("-y -f lavfi -i color=c=red:s=200x200 -frames:v 1", pic);
+Make("-y -f lavfi -i color=c=0x00FF00:s=320x240:r=25 -t 3 -c:v libx264 -pix_fmt yuv420p", green);
+
+int pass = 0, fail = 0;
+
+void Check(string n, bool ok, string extra = "")
+{
+    if (ok) pass++; else fail++;
+    Console.WriteLine((ok ? "PASS  " : "FAIL  ") + n + extra);
+}
+
+MediaInfo? Info(string p) => VideoOps.Inspect(ff, p);
+EditItem V(string p, double i, double o, ItemKind k = ItemKind.Video) => new() { Kind = k, Path = p, In = i, Out = o, Info = Info(p) };
+
+async Task<(string err, MediaInfo? info)> Export(EditProject pr, ExportOptions opt, string name, string ext = ".mp4")
+{
+    string o = Path.Combine(dir, name + ext);
+    File.Delete(o);
+    var plan = ProjectExport.Build(pr, o, opt, it => pic);
+    string err = await VideoOps.RunAsync(ff, plan, o, null, CancellationToken.None);
+    return (err, File.Exists(o) ? Info(o) : null);
+}
+
+async Task<string> Frame(EditProject pr, double t)
+{
+    using var bmp = await VideoOps.ProjectFrameAsync(ff, pr, t, new ExportOptions(), it => pic, CancellationToken.None);
+    return bmp == null ? "null" : $"{bmp.Width}x{bmp.Height}";
+}
+
+// 1. basic main lane
+var p = new EditProject();
+p.AddMain(V(src, 0, 4));
+p.AddMain(V(src, 4, 8));
+var (e, i) = await Export(p, new(), "basic");
+Check("two clips", e == "" && i != null && Math.Abs(i.Duration - 8) < .3, $" [{e}] {i}");
+
+// 2. transition overlap
+p.Main.Items[0].Transition = "fade";
+p.Main.Items[0].TransitionLength = 1;
+p.Reflow();
+(e, i) = await Export(p, new(), "trans");
+Check("transition shortens by the overlap", e == "" && i != null && Math.Abs(i.Duration - 7) < .3, $" [{e}] {i}");
+
+// 3. every transition
+int tf = 0;
+foreach (var t in EditorCatalog.Transitions)
+{
+    p.Main.Items[0].Transition = t.Id;
+    (e, i) = await Export(p, new(), "tr");
+    if (e != "") { tf++; Console.WriteLine($"   transition {t.Id}: {e}"); }
+}
+Check($"all {EditorCatalog.Transitions.Length} transitions export", tf == 0);
+p.Main.Items[0].Transition = "";
+
+// 4. every filter and effect
+var one = new EditProject();
+var c1 = V(src, 0, 2);
+one.AddMain(c1);
+int ff2 = 0;
+foreach (var f in EditorCatalog.Filters)
+{
+    c1.Filter = f.Id; c1.FilterAmount = 70;
+    (e, i) = await Export(one, new(), "flt");
+    if (e != "") { ff2++; Console.WriteLine($"   filter {f.Id}: {e}"); }
+}
+c1.Filter = "";
+Check($"all {EditorCatalog.Filters.Length} filters export (70%)", ff2 == 0);
+int fe = 0;
+foreach (var f in EditorCatalog.Effects)
+{
+    c1.Effect = f.Id;
+    (e, i) = await Export(one, new(), "fx");
+    if (e != "") { fe++; Console.WriteLine($"   effect {f.Id}: {e}"); }
+}
+c1.Effect = "";
+Check($"all {EditorCatalog.Effects.Length} effects export", fe == 0);
+
+// 5. adjustments, rotation, flips, opacity, speed, reverse, stabilise
+c1.Brightness = 20; c1.Contrast = 120; c1.Saturation = 150; c1.Sharpness = 50; c1.Vignette = 40; c1.Temperature = 30; c1.Blur = 10;
+c1.Rotation = 30; c1.FlipHorizontal = true; c1.Opacity = 80; c1.Scale = 70; c1.Speed = 2; c1.Stabilize = true; c1.Reverse = true;
+(e, i) = await Export(one, new(), "adjust");
+Check("adjustments + rotate 30 + reverse + speed", e == "" && i != null && Math.Abs(i.Duration - 1) < .3, $" [{e}] {i}");
+
+// 6. animations
+var an = new EditProject();
+an.AddMain(V(src, 0, 3));
+var ov = an.Place(V(silent, 0, 3), 0.5);
+ov.Scale = 40; ov.PosX = 30; ov.PosY = -20;
+int af = 0;
+foreach (var ain in EditorCatalog.AnimationsIn)
+    foreach (var aout in EditorCatalog.AnimationsOut)
+    {
+        ov.AnimIn = ain.Id; ov.AnimOut = aout.Id;
+        (e, i) = await Export(an, new(), "anim");
+        if (e != "") { af++; Console.WriteLine($"   anim {ain.Id}/{aout.Id}: {e}"); }
+    }
+Check($"all {EditorCatalog.AnimationsIn.Length * EditorCatalog.AnimationsOut.Length} in/out animation pairs on an overlay", af == 0);
+var m0 = an.Main.Items[0];
+int mf = 0;
+foreach (var ain in EditorCatalog.AnimationsIn)
+{
+    m0.AnimIn = ain.Id; m0.AnimOut = "fade";
+    (e, i) = await Export(an, new(), "animmain");
+    if (e != "") { mf++; Console.WriteLine($"   main anim {ain.Id}: {e}"); }
+}
+Check("animations on a main clip", mf == 0);
+ov.AnimIn = ""; ov.AnimOut = ""; m0.AnimIn = ""; m0.AnimOut = "";
+
+// 7. text, sticker, image, audio
+an.Place(new EditItem { Kind = ItemKind.Text, Text = "Hello: it's 100% fine\nsecond line", Duration = 2, PosY = 35, Box = true, Shadow = true, AnimIn = "slideup", AnimOut = "fade" }, 0.2);
+an.Place(new EditItem { Kind = ItemKind.Sticker, Emoji = "X", Duration = 2, Scale = 20, PosX = -40, PosY = -30, AnimIn = "pop" }, 1);
+var img = an.Place(V(pic, 0, 1, ItemKind.Image), 1.5);
+img.Duration = 1;
+an.Place(new EditItem { Kind = ItemKind.Audio, Path = song, In = 0, Out = 4, Volume = 60, Info = Info(song), FadeOut = 1 }, 0);
+(e, i) = await Export(an, new(), "layers");
+Check("overlay video + text + sticker + image + music", e == "" && i is { HasAudio: true } && Math.Abs(i.Duration - 4) < .4, $" [{e}] {i}");
+Check("temp title files cleaned", !Directory.GetFiles(Path.GetTempPath(), "um-title-*").Any());
+
+// 8. green screen
+var ck = new EditProject();
+ck.AddMain(V(src, 0, 3));
+var gi = ck.Place(V(green, 0, 3), 0);
+gi.ChromaKey = true; gi.Scale = 50;
+(e, i) = await Export(ck, new(), "chroma");
+Check("green screen", e == "", $" [{e}]");
+
+// 9. canvas shapes, backgrounds, formats
+foreach (var s in EditorCatalog.Shapes.Skip(1))
+{
+    an.AspectW = s.W; an.AspectH = s.H;
+    (e, i) = await Export(an, new(Height: 480), "shape");
+    Check($"shape {s.Name} -> {i?.Width}x{i?.Height}", e == "" && i != null && Math.Abs((double)i.Width / i.Height - (double)s.W / s.H) < 0.05, e == "" ? "" : $" [{e}]");
+}
+an.AspectW = 9; an.AspectH = 16; an.BlurBackground = false; an.BackgroundColor = "#202060";
+(e, i) = await Export(an, new(Height: 360), "plainbg");
+Check("plain colour background", e == "", $" [{e}]");
+an.BlurBackground = true; an.AspectW = 0; an.AspectH = 0;
+(e, i) = await Export(an, new(EditFormat.Gif), "g", ".gif");
+Check("gif", e == "" && i is { HasAudio: false }, $" [{e}]");
+(e, i) = await Export(an, new(EditFormat.Mp3), "a", ".mp3");
+Check("mp3", e == "" && i is { HasVideo: false, HasAudio: true }, $" [{e}]");
+(e, i) = await Export(an, new(MaxMegabytes: 1, Normalize: true), "cap");
+Check("1 MB cap + loudness", e == "" && new FileInfo(Path.Combine(dir, "cap.mp4")).Length < 1024 * 1024, $" [{e}]");
+
+// 10. exact frames
+string f1 = await Frame(an, 1.0);
+Check("frame of the whole project " + f1, f1 != "null");
+Check("frame at the very start", await Frame(an, 0) != "null");
+Check("frame at the end", await Frame(an, an.TotalLength - 0.05) != "null");
+Check("frame inside a transition", await Frame(p, 3.6) != "null");
+
+// 11. model
+var m = new EditProject();
+m.AddMain(V(src, 0, 8));
+var sp = m.Split(m.Main.Items[0], 3);
+Check("split main", sp != null && m.Main.Items.Count == 2 && Math.Abs(m.Main.Items[1].Start - 3) < .001);
+m.Remove(m.Main.Items[0]);
+Check("ripple delete closes the gap", Math.Abs(m.Main.Items[0].Start) < .001);
+m.Undo();
+Check("undo", m.Main.Items.Count == 2);
+var t1 = m.Place(new EditItem { Kind = ItemKind.Text, Text = "a", Duration = 2 }, 1);
+var t2 = m.Place(new EditItem { Kind = ItemKind.Text, Text = "b", Duration = 2 }, 2);
+Check("overlapping text goes to its own lane", m.LaneOf(t1) != m.LaneOf(t2));
+string pf = Path.Combine(dir, "p2.umedit");
+m.Save(pf);
+var m2 = new EditProject();
+m2.Load(pf);
+Check("save / load", m2.AllItems.Count() == m.AllItems.Count());
+
+// 12. concat then xfade
+var cx = new EditProject();
+cx.AddMain(V(src, 0, 3)); cx.AddMain(V(src, 3, 8)); cx.AddMain(V(silent, 0, 3));
+cx.Main.Items[1].Transition = "fade"; cx.Reflow();
+(e, i) = await Export(cx, new(Height: 360), "concatx");
+Check("no-transition join followed by a transition", e == "" && i != null && Math.Abs(i.Duration - 10.5) < .3, $" [{e}] {i}");
+cx.Main.Items[0].Transition = "dissolve"; cx.Reflow();
+(e, i) = await Export(cx, new(Height: 360), "concatx2");
+Check("two transitions in a row", e == "" && i != null && Math.Abs(i.Duration - 10) < .3, $" [{e}] {i}");
+
+// 13. mixed sources
+string f60 = Path.Combine(dir, "f60.mp4"), f24 = Path.Combine(dir, "f24.mp4"), tall = Path.Combine(dir, "tall.mp4"), odd = Path.Combine(dir, "odd.mp4"), pal = Path.Combine(dir, "pal.mp4");
+Make("-y -f lavfi -i testsrc=size=1280x720:rate=60 -f lavfi -i sine=frequency=330:sample_rate=44100 -t 3 -c:v libx264 -pix_fmt yuv420p -c:a aac", f60);
+Make("-y -f lavfi -i testsrc2=size=854x480:rate=24 -f lavfi -i sine=frequency=550:sample_rate=22050 -t 3 -c:v libx264 -pix_fmt yuv420p -c:a aac", f24);
+Make("-y -f lavfi -i testsrc=size=360x640:rate=30 -t 3 -c:v libx264 -pix_fmt yuv420p", tall);
+Make("-y -f lavfi -i testsrc=size=850x478:rate=29.97 -t 3 -c:v libx264 -pix_fmt yuv420p", odd);
+Make("-y -f lavfi -i testsrc=size=720x576:rate=25 -t 3 -c:v libx264 -pix_fmt yuv420p -vf setsar=16/11", pal);
+var mx = new EditProject();
+foreach (var s in new[] { f60, f24, tall, odd, pal, src }) mx.AddMain(V(s, 0, 2.5));
+foreach (var it in mx.Main.Items.Take(5)) { it.Transition = "slideleft"; it.TransitionLength = 0.4; }
+mx.Reflow();
+var ovl = mx.Place(V(f24, 0, 2.5), 1);
+ovl.Scale = 35; ovl.PosX = 40; ovl.AnimIn = "slideleft";
+(e, i) = await Export(mx, new(Height: 480, Fps: 30), "mixed");
+Check("mixed frame rates, odd sizes, portrait, non-square pixels + transitions + overlay", e == "" && i != null, $" [{e}] {i}");
+mx.AspectW = 9; mx.AspectH = 16;
+(e, i) = await Export(mx, new(Height: 540, Fps: 60), "mixed2");
+Check("same project as 9:16 at 60 fps", e == "" && i != null && i.Width < i.Height, $" [{e}] {i}");
+using (var shot = await VideoOps.ProjectFrameAsync(ff, mx, 4.0, new ExportOptions(Height: 400), it => pic, CancellationToken.None))
+    Check("frame inside a transition of mixed sources", shot != null);
+
+Console.WriteLine($"\n{pass} passed, {fail} failed");
+
+// old project formats
+string oldList = Path.Combine(dir, "old1.umedit"), oldWithSong = Path.Combine(dir, "old2.umedit");
+File.WriteAllText(oldList, "[{\"Path\":\"" + src.Replace("\\", "\\\\") + "\",\"In\":1,\"Out\":5,\"Speed\":2,\"Volume\":80,\"Rotate\":90,\"FlipHorizontal\":true,\"FadeIn\":0.5,\"Brightness\":10,\"Reverse\":true}]");
+File.WriteAllText(oldWithSong, "{\"Clips\":[{\"Path\":\"" + src.Replace("\\", "\\\\") + "\",\"In\":0,\"Out\":4}],\"MusicPath\":\"" + song.Replace("\\", "\\\\") + "\",\"MusicVolume\":40}");
+var o1 = new EditProject(); var miss1 = o1.Load(oldList);
+Check("first project format opens", o1.Main.Items.Count == 1 && o1.Main.Items[0].Speed == 2 && o1.Main.Items[0].Rotation == 90 && o1.Main.Items[0].Reverse && miss1.Count == 0);
+var o2 = new EditProject(); o2.Load(oldWithSong);
+Check("project with a song opens (song becomes a sound item)", o2.Main.Items.Count == 1 && o2.AllItems.Count(x => x.Kind == ItemKind.Audio && x.Volume == 40) == 1);
+Console.WriteLine($"\n{pass} passed, {fail} failed");

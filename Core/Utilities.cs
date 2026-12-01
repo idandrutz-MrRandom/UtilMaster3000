@@ -410,8 +410,30 @@ internal static class AppIndex
         }
     }
 
+    // Store apps hardly ever change, and asking PowerShell costs a second of CPU and about 80 MB for a moment at every start,
+    // so the answer is kept for three days (and the program starts without it).
+    private static string StoreAppsCache => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UtilMaster3000", "startapps.json");
+
     private static List<AppEntry> LoadStartApps()
     {
+        try
+        {
+            FileInfo cache = new(StoreAppsCache);
+
+            if (cache.Exists && DateTime.Now - cache.LastWriteTime < TimeSpan.FromDays(3))
+            {
+                List<AppEntry> cached = ParseStartApps(File.ReadAllText(cache.FullName));
+
+                if (cached.Count > 0)
+                    return cached;
+            }
+        }
+        catch
+        {
+            // Unreadable: ask PowerShell below.
+        }
+
         List<AppEntry> list = new();
 
         try
@@ -439,29 +461,43 @@ internal static class AppIndex
             if (string.IsNullOrWhiteSpace(output))
                 return list;
 
-            using JsonDocument doc = JsonDocument.Parse(output);
+            list = ParseStartApps(output);
 
-            IEnumerable<JsonElement> items =
-                doc.RootElement.ValueKind == JsonValueKind.Array
-                    ? doc.RootElement.EnumerateArray().ToList()
-                    : new List<JsonElement> { doc.RootElement };
-
-            foreach (JsonElement item in items)
+            if (list.Count > 0)
             {
-                string? name = item.GetProperty("Name").GetString();
-                string? id = item.GetProperty("AppID").GetString();
-
-                if (!string.IsNullOrWhiteSpace(name) &&
-                    !string.IsNullOrWhiteSpace(id) &&
-                    !name.Contains("uninstall", StringComparison.OrdinalIgnoreCase))
-                {
-                    list.Add(new AppEntry(name, id, true));
-                }
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(StoreAppsCache)!);
+                File.WriteAllText(StoreAppsCache, output);
             }
         }
         catch
         {
             // PowerShell missing or blocked: Start Menu shortcuts still work.
+        }
+
+        return list;
+    }
+
+    private static List<AppEntry> ParseStartApps(string json)
+    {
+        List<AppEntry> list = new();
+        using JsonDocument doc = JsonDocument.Parse(json);
+
+        IEnumerable<JsonElement> items =
+            doc.RootElement.ValueKind == JsonValueKind.Array
+                ? doc.RootElement.EnumerateArray().ToList()
+                : new List<JsonElement> { doc.RootElement };
+
+        foreach (JsonElement item in items)
+        {
+            string? name = item.GetProperty("Name").GetString();
+            string? id = item.GetProperty("AppID").GetString();
+
+            if (!string.IsNullOrWhiteSpace(name) &&
+                !string.IsNullOrWhiteSpace(id) &&
+                !name.Contains("uninstall", StringComparison.OrdinalIgnoreCase))
+            {
+                list.Add(new AppEntry(name, id, true));
+            }
         }
 
         return list;
@@ -487,6 +523,11 @@ internal static class AppIndex
                 Arguments = $"shell:AppsFolder\\{app.Target}",
                 UseShellExecute = true
             });
+        }
+        else if (Elevation.IsElevated)
+        {
+            // From an administrator copy: open it at normal rights, not as administrator.
+            Elevation.StartNormally(app.Target);
         }
         else
         {
@@ -1252,12 +1293,226 @@ internal static class MemoryTrimmer
     {
         try
         {
+            // Also compact the large-object heap once: big arrays freed earlier leave holes that otherwise stay committed.
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Forced, true, true);
             GC.WaitForPendingFinalizers();
             GC.Collect();
 
             using Process self = Process.GetCurrentProcess();
             EmptyWorkingSet(self.Handle);
+        }
+        catch
+        {
+            // Purely an optimisation.
+        }
+    }
+
+    /// <summary>
+    /// Hands back the idle memory of the helper programs the app started (Task Manager counts them under the app: each yt-dlp is
+    /// a Python program of 60 - 80 MB). They page back what they need at once. ffmpeg only when asked (never during a recording).
+    /// </summary>
+    public static void TrimHelpers(bool includeFfmpeg)
+    {
+        foreach (string name in includeFfmpeg ? new[] { "yt-dlp", "ffmpeg" } : new[] { "yt-dlp" })
+        {
+            Process[] all = Process.GetProcessesByName(name);
+
+            foreach (Process p in all)
+            {
+                try
+                {
+                    EmptyWorkingSet(p.Handle);
+                }
+                catch
+                {
+                    // Not ours, or it ended meanwhile.
+                }
+                finally
+                {
+                    p.Dispose();
+                }
+            }
+        }
+    }
+
+    // ---- the guard: trims by itself while the app is not being used ----
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32.dll")]
+    private static extern uint GetWindowThreadProcessId(IntPtr window, out uint processId);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct LastInput
+    {
+        public uint Size;
+        public uint Time;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetLastInputInfo(ref LastInput info);
+
+    [DllImport("user32.dll")]
+    private static extern uint GetGuiResources(IntPtr process, uint flags);
+
+    private static System.Threading.Timer? guard;
+    private static bool trimmedThisBreak;
+    private static int quietTicks;
+    private static int snapshotTicks;
+    private static int helperTicks;
+
+    // The helper programs the app starts (Task Manager counts them under the app): "ffmpeg 2 x 140 MB, yt-dlp 1 x 60 MB".
+    private static string Helpers()
+    {
+        List<string> parts = new();
+
+        foreach (string name in new[] { "ffmpeg", "yt-dlp" })
+        {
+            Process[] all = Process.GetProcessesByName(name);
+
+            try
+            {
+                if (all.Length > 0)
+                    parts.Add($"{name} {all.Length} = {all.Sum(p => p.WorkingSet64) >> 20} MB");
+            }
+            catch
+            {
+                // A helper that ended while counting.
+            }
+            finally
+            {
+                foreach (Process p in all)
+                    p.Dispose();
+            }
+        }
+
+        return parts.Count == 0 ? "none" : string.Join(", ", parts);
+    }
+
+    // A short log of what each trim gave back (kept to the last 200 lines), for finding what holds memory.
+    private static void Log(string line)
+    {
+        try
+        {
+            string path = System.IO.Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UtilMaster3000", "memory.log");
+            List<string> lines = File.Exists(path) ? File.ReadAllLines(path).TakeLast(199).ToList() : new List<string>();
+            lines.Add(line);
+            File.WriteAllLines(path, lines);
+        }
+        catch
+        {
+            // A log, nothing more.
+        }
+    }
+
+    /// <summary>
+    /// Every few seconds: when another program is in front for a while, or you have not touched the keyboard or mouse for a minute,
+    /// the freed memory is given back (and it comes back by itself as the app is used). Never while busy() says something
+    /// is running that must not be interrupted (a recording, a video playing).
+    /// </summary>
+    public static void StartGuard(Func<bool> busy, Func<bool>? playing = null)
+    {
+        guard?.Dispose();
+        guardPlaying = playing;
+        guard = new System.Threading.Timer(_ => GuardTick(busy), null, 5000, 5000);
+    }
+
+    private static Func<bool>? guardPlaying;
+    private static int playTicks;
+
+    // While a video plays only the working set is handed back (no collection, no compaction: nothing that could make a frame late).
+    // The decoder's idle pages go to Windows' standby list and come back at once if they are needed again.
+    private static void SoftTrim()
+    {
+        try
+        {
+            using Process self = Process.GetCurrentProcess();
+            EmptyWorkingSet(self.Handle);
+        }
+        catch
+        {
+            // Purely an optimisation.
+        }
+    }
+
+    private static void GuardTick(Func<bool> busy)
+    {
+        try
+        {
+            GetWindowThreadProcessId(GetForegroundWindow(), out uint foregroundPid);
+            bool ours = foregroundPid == (uint)Environment.ProcessId;
+
+            LastInput input = new() { Size = (uint)Marshal.SizeOf<LastInput>() };
+            double idle = GetLastInputInfo(ref input) ? (uint)Environment.TickCount - input.Time : 0;
+
+            // Away: another program is in front for 10 s, or nothing was touched for a minute.
+            bool away = (!ours && ++quietTicks >= 2) || idle >= 60_000;
+
+            if (ours)
+                quietTicks = 0;
+
+            // While in use, a line every two minutes shows what is big (our own memory and the helper programs it started).
+            if (++snapshotTicks >= 24)
+            {
+                snapshotTicks = 0;
+                using Process me = Process.GetCurrentProcess();
+                Log($"{DateTime.Now:HH:mm:ss}  in use: working set {me.WorkingSet64 >> 20} MB, private {me.PrivateMemorySize64 >> 20} MB, managed {GC.GetTotalMemory(false) >> 20} MB, " +
+                    $"windows {Application.OpenForms.Count}, helpers: {Helpers()}");
+            }
+
+            // The yt-dlp helpers hold 60 - 80 MB each while they work: every 30 s their idle pages are handed back.
+            if (++helperTicks >= 6)
+            {
+                helperTicks = 0;
+                TrimHelpers(includeFfmpeg: false);
+            }
+
+            bool playingNow = false;
+
+            try
+            {
+                playingNow = guardPlaying?.Invoke() == true;
+            }
+            catch
+            {
+                playingNow = true;
+            }
+
+            // A video is playing: a gentle trim every 30 s (Setup > Video editor > Light video windows turns it off).
+            if (playingNow && WpfLite.Light && !busy())
+            {
+                if (++playTicks >= 3)
+                {
+                    playTicks = 0;
+                    SoftTrim();
+                }
+            }
+            else
+            {
+                playTicks = 0;
+            }
+
+            if (!away)
+            {
+                trimmedThisBreak = false;
+                return;
+            }
+
+            if (trimmedThisBreak || busy() || playingNow)
+                return;
+
+            trimmedThisBreak = true;
+
+            using Process self = Process.GetCurrentProcess();
+            long before = self.WorkingSet64, privateBefore = self.PrivateMemorySize64;
+            Trim();
+            TrimHelpers(includeFfmpeg: !busy());
+            self.Refresh();
+            Log($"{DateTime.Now:HH:mm:ss}  away trim: working set {before >> 20} -> {self.WorkingSet64 >> 20} MB, private {privateBefore >> 20} -> {self.PrivateMemorySize64 >> 20} MB, " +
+                $"managed {GC.GetTotalMemory(false) >> 20} MB, GDI {GetGuiResources(self.Handle, 0)}, threads {self.Threads.Count}");
         }
         catch
         {
@@ -1320,6 +1575,41 @@ internal static class WindowStyle
         catch
         {
             // Older Windows: keep the default title bar.
+        }
+    }
+}
+
+// ======================================================
+// LIGHT WPF
+// The editor and the video player are WPF windows. WPF draws through the graphics card by default, which
+// loads the driver and keeps about 30 MB of surfaces; software drawing does the same job without them.
+// Called before the first WPF window of the run is made (it only applies to windows made after it).
+// ======================================================
+
+internal static class WpfLite
+{
+    private static bool done;
+
+    /// <summary>Set from the settings when the app starts (Setup > Video editor > Light video windows).</summary>
+    public static bool Light { get; set; } = true;
+
+    public static void Prepare()
+    {
+        if (done)
+            return;
+
+        done = true;
+
+        if (!Light)
+            return;
+
+        try
+        {
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
+        }
+        catch
+        {
+            // Not possible any more: the window then draws as before.
         }
     }
 }

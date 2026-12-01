@@ -268,7 +268,7 @@ internal static class LocalMedia
         }
     }
 
-    private sealed class NaturalComparer : IComparer<string>
+    internal sealed class NaturalComparer : IComparer<string>
     {
         public int Compare(string? a, string? b) =>
             StringComparer.OrdinalIgnoreCase.Compare(Pad(a), Pad(b));

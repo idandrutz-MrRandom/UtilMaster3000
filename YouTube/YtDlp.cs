@@ -344,7 +344,7 @@ internal static class YtDlp
     /// Only reads the video list; nothing is downloaded with the account.
     /// </summary>
     public static async Task<List<VideoInfo>> FeedAsync(
-        string feed, int count, string cookieFile, CancellationToken ct)
+        string feed, int count, string cookieFile, CancellationToken ct, int start = 1, bool allowEmpty = false)
     {
         List<VideoInfo> list;
 
@@ -354,7 +354,8 @@ internal static class YtDlp
             {
                 "--cookies", cookieFile,
                 "--flat-playlist", "--dump-json", "--no-warnings", "--ignore-errors",
-                "--playlist-end", count.ToString(), feed
+                "--playlist-start", start.ToString(),
+                "--playlist-end", (start + count - 1).ToString(), feed
             }, ct);
 
             list = ParseVideos(r.Stdout, r);
@@ -365,7 +366,7 @@ internal static class YtDlp
         }
 
         // An empty feed from a signed-in account means the session was refused.
-        if (list.Count == 0)
+        if (list.Count == 0 && !allowEmpty)
             throw new AuthExpiredException();
 
         return list;
@@ -432,9 +433,9 @@ internal static class YtDlp
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, (StreamPlan Plan, DateTime Expires)> PlanCache = new();
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, Task> Prefetching = new();
 
-    // Two videos are prepared at a time, and none while YouTube is pushing back
-    // or while you are waiting for a video you clicked.
-    private static readonly SemaphoreSlim PrefetchGate = new(2, 2);
+    // One video is prepared at a time (each yt-dlp is a Python program of 60 - 80 MB, so two at once cost that much more memory),
+    // and none while YouTube is pushing back or while you are waiting for a video you clicked.
+    private static readonly SemaphoreSlim PrefetchGate = new(1, 1);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> PrefetchStarted = new();
 
     /// <summary>Resolves a video's stream ahead of time so it starts at once.</summary>

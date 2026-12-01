@@ -1041,6 +1041,34 @@ internal sealed class TubeLibrary
         return now;
     }
 
+    /// <summary>Puts all the videos into the list (the ones already in it are skipped). Returns how many were added.</summary>
+    public int AddManyToList(string listId, IEnumerable<VideoInfo> videos)
+    {
+        int added = 0;
+
+        lock (gate)
+        {
+            LocalPlaylist? list = data.MyLists.FirstOrDefault(l => l.Id == listId);
+
+            if (list == null)
+                return 0;
+
+            foreach (VideoInfo v in videos)
+            {
+                if (v.Id.Length == 0 || list.Videos.Any(o => o.Id == v.Id))
+                    continue;
+
+                list.Videos.Add(new VideoInfo(v.Id, v.Title, v.Channel, v.Duration));
+                added++;
+            }
+        }
+
+        if (added > 0)
+            Changed();
+
+        return added;
+    }
+
     public void RemoveFromList(string listId, string videoId)
     {
         lock (gate)
@@ -1233,13 +1261,108 @@ internal sealed class TubeLibrary
         }
     }
 
+    // How many videos the first load asks for, and how many each further chunk adds.
+    private const int FeedFirst = 80;
+    private const int FeedChunk = 50;
+    private const int FeedMax = 400;
+
     private Task<List<VideoInfo>> LoadFeed(bool subscriptions) =>
         YtAccount.WithCookieFile(file =>
             YtDlp.FeedAsync(
                 subscriptions ? ":ytsubs" : ":ytrec",
-                subscriptions ? 40 : 60,
+                subscriptions ? 60 : FeedFirst,
                 file,
                 lifetime.Token));
+
+    private DateTime homeMoreRetry = DateTime.MinValue, subsMoreRetry = DateTime.MinValue;
+
+    /// <summary>True while the next chunk of the feed is being fetched.</summary>
+    public bool FeedMoreBusy { get; private set; }
+
+    /// <summary>
+    /// Called when the list is scrolled near its end: fetches the next chunk and adds it below (videos already there are skipped).
+    /// Quiet when there is nothing more, or while a refresh runs.
+    /// </summary>
+    public async Task LoadMoreFeedAsync(bool subscriptions)
+    {
+        if (!YtAccount.SignedIn || !YtDlp.IsInstalled || FeedBusy || FeedMoreBusy || AuthExpired)
+            return;
+
+        if (DateTime.Now < (subscriptions ? subsMoreRetry : homeMoreRetry))
+            return;
+
+        FeedMoreBusy = true;
+
+        try
+        {
+            await feedGate.WaitAsync();
+
+            try
+            {
+                List<VideoInfo> current;
+
+                lock (gate)
+                    current = subscriptions ? data.SubsFeed.ToList() : data.HomeFeed.ToList();
+
+                if (current.Count == 0 || current.Count >= FeedMax)
+                    return;
+
+                Activity = "Loading more videos...";
+                Bump();
+
+                List<VideoInfo> more = await YtAccount.WithCookieFile(file =>
+                    YtDlp.FeedAsync(subscriptions ? ":ytsubs" : ":ytrec", FeedChunk, file, lifetime.Token, start: current.Count + 1, allowEmpty: true));
+
+                HashSet<string> known = current.Select(v => v.Id).ToHashSet();
+                List<VideoInfo> fresh = more.Where(v => known.Add(v.Id)).ToList();
+
+                if (fresh.Count == 0)
+                {
+                    // The end of what YouTube gives for now: look again in a few minutes.
+                    DateTime retry = DateTime.Now.AddMinutes(3);
+
+                    if (subscriptions)
+                        subsMoreRetry = retry;
+                    else
+                        homeMoreRetry = retry;
+
+                    return;
+                }
+
+                lock (gate)
+                {
+                    if (subscriptions)
+                        data.SubsFeed = current.Concat(fresh).ToList();
+                    else
+                        data.HomeFeed = current.Concat(fresh).ToList();
+                }
+            }
+            finally
+            {
+                feedGate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Shutting down.
+        }
+        catch (Exception)
+        {
+            // Not worth an error message: it tries again a little later.
+            DateTime retry = DateTime.Now.AddMinutes(1);
+
+            if (subscriptions)
+                subsMoreRetry = retry;
+            else
+                homeMoreRetry = retry;
+        }
+        finally
+        {
+            FeedMoreBusy = false;
+            Activity = "";
+            Changed();
+        }
+    }
 
     /// <summary>Call after a successful sign-in so the renewal clock starts.</summary>
     public void NoteSignedIn()
@@ -1745,6 +1868,23 @@ internal static class ThumbCache
     private static readonly HashSet<string> Failed = new();
     private static readonly SemaphoreSlim Limit = new(2, 2);
 
+    // Dropped thumbnails waiting to be disposed (see TryGet). Call with Gate held.
+    private static readonly List<(Bitmap Bitmap, long At)> Graveyard = new();
+
+    private static void EmptyGraveyard(long olderThanMs)
+    {
+        long now = Environment.TickCount64;
+
+        for (int i = Graveyard.Count - 1; i >= 0; i--)
+        {
+            if (now - Graveyard[i].At < olderThanMs)
+                continue;
+
+            Graveyard[i].Bitmap.Dispose();
+            Graveyard.RemoveAt(i);
+        }
+    }
+
     private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(20) };
 
     private static string Folder => Path.Combine(TubeLibrary.DataFolder, "thumbs");
@@ -1764,35 +1904,71 @@ internal static class ThumbCache
             }
         }
 
-        string file = PathFor(id);
-
-        if (File.Exists(file))
+        // Never read the disk while painting (a page of 264 videos used to decode its thumbnails one after the other on
+        // the window's thread): the picture is loaded in the background and the card shows it as soon as it is there.
+        lock (Gate)
         {
-            Bitmap? small = LoadSmall(file);
+            if (!Loading.Add(id))
+                return null;
+        }
 
-            if (small != null)
+        Task.Run(() =>
+        {
+            try
             {
+                string file = PathFor(id);
+
+                if (!File.Exists(file))
+                {
+                    Request(id);
+                    return;
+                }
+
+                Bitmap? small = LoadSmall(file);
+
+                if (small == null)
+                    return;
+
                 lock (Gate)
                 {
                     Memory[id] = small;
+                    Recent.Remove(id);
                     Recent.AddFirst(id);
 
-                    // Drop the least recently used (GC reclaims them).
+                    // Drop the least recently used. Their picture memory is native, so it is freed on purpose (a few
+                    // seconds later, when no paint can still be using it) instead of waiting for a GC that may never come.
                     while (Recent.Count > MaxInMemory)
                     {
                         string oldest = Recent.Last!.Value;
                         Recent.RemoveLast();
-                        Memory.Remove(oldest);
+
+                        if (Memory.Remove(oldest, out Bitmap? dropped))
+                            Graveyard.Add((dropped, Environment.TickCount64));
                     }
+
+                    EmptyGraveyard(4000);
                 }
 
-                return small;
+                TubeLibrary.Instance.Bump();
             }
-        }
+            finally
+            {
+                lock (Gate)
+                    Loading.Remove(id);
+            }
+        });
 
-        Request(id);
         return null;
     }
+
+    /// <summary>True when the thumbnail is already in memory (never loads anything).</summary>
+    public static bool Has(string id)
+    {
+        lock (Gate)
+            return Memory.ContainsKey(id);
+    }
+
+    private static readonly HashSet<string> Loading = new();
 
     private static Bitmap? LoadSmall(string file)
     {
@@ -1909,8 +2085,13 @@ internal static class ThumbCache
     {
         lock (Gate)
         {
+            // The window is gone, so nothing paints these any more: free them now.
+            foreach (Bitmap bitmap in Memory.Values)
+                Graveyard.Add((bitmap, 0));
+
             Memory.Clear();
             Recent.Clear();
+            EmptyGraveyard(0);
         }
     }
 }
