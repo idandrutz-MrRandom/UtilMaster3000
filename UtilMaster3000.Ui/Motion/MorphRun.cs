@@ -102,7 +102,7 @@ public sealed class MorphRun
             bool loaded = false;
             long readyAt = 0;
             double held = 0;
-            int fade = 100;
+            int fade = 80;
 
             while (!cancelled)
             {

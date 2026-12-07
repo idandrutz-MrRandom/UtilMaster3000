@@ -39,7 +39,7 @@ public sealed partial class MainForm
         ["SkinAssets"] = "Style > Skins",
         ["Notifications"] = "Style > Notifications",
         ["Setup"] = "Setup",
-        ["Typing"] = "Setup > Typing",
+        ["Typing"] = "Setup > Typing converter",
         ["TypingStyles"] = "Setup > Typing > Styles",
         ["Shortcuts"] = "Setup > Shortcuts",
         ["Auto"] = "Tools > Autoclicker",
@@ -63,9 +63,9 @@ public sealed partial class MainForm
             ["startup"] = "start with windows",
             ["screenrecord"] = "record",
             ["wallpaper"] = "background",
-            ["translate"] = "letter conversion",
-            ["translator"] = "letter conversion",
-            ["russian"] = "letter conversion"
+            ["translate"] = "typing converter",
+            ["translator"] = "typing converter",
+            ["russian"] = "typing converter"
         };
 
     // Every function with the place it lives in.

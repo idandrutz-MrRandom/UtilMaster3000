@@ -5,7 +5,7 @@ using System.Windows.Forms;
 namespace UtilMaster3000;
 
 // ======================================================
-// TYPING CONVERTER  (Setup -> Typing mode...)
+// TYPING CONVERTER  (Setup -> Typing converter: the one place for everything about it)
 // What happens to the letters you type, anywhere in Windows:
 // Russian (the translator), Weird text (restyled letters), or nothing.
 // ======================================================
@@ -14,6 +14,42 @@ public sealed partial class MainForm
 {
     private static readonly string[] ModeNames = { "Letter conversion En -> Ru", "Weird text", "Off" };
 
+    private ToolStripItem? trayTypingItem;
+
+    // What the converter is called right now: every row, pop-up and menu that mentions it takes the name from here,
+    // so choosing Weird text (or Off) changes it everywhere.
+    private string TypingName => translator.Mode switch
+    {
+        TypingMode.Weird => "Weird text",
+        TypingMode.Off => "Typing converter",
+        _ => "Letter conversion En -> Ru"
+    };
+
+    private string TypingState => translator.Mode == TypingMode.Off ? "off" : $"{TypingName}, {OnOff(translator.Enabled)}";
+
+    // Names kept outside the menu's pages (those are rebuilt when shown).
+    private void NameTypingEverywhere()
+    {
+        if (trayTypingItem != null)
+        {
+            trayTypingItem.Text = $"{TypingName}: on / off";
+            trayTypingItem.Enabled = translator.Mode != TypingMode.Off;
+        }
+
+        notification.Label = translator.ModeLabel;
+    }
+
+    // Setup, Text and Learn lead here.
+    private MenuEntry TypingRow() => new(0, "\uE765", $"Typing converter: {TypingState}...", targetPage: "Typing",
+        expandText: "Typing converter" + NL + "Everything about what happens to the letters you type: the mode, on / off, its shortcuts, " +
+                    "converting the clipboard and how to use it.");
+
+    private void NextTypingMode()
+    {
+        SetTypingMode((TypingMode)(((int)translator.Mode + 1) % 3));
+        Toast($"Typing converter: {(translator.Mode == TypingMode.Off ? "off" : TypingName)}", translator.Mode == TypingMode.Off ? OffColor : OnColor);
+    }
+
     private const string WeirdSentence = "The quick brown fox jumps over the lazy dog";
 
     // The shortcut / tray / menu all end up here.
@@ -21,7 +57,7 @@ public sealed partial class MainForm
     {
         if (translator.Mode == TypingMode.Off)
         {
-            Toast("Letter conversion is off. Turn it on in Setup > Typing mode.", OffColor);
+            Toast("The typing converter is off. Pick a mode in Setup > Typing converter.", OffColor);
             return;
         }
 
@@ -45,10 +81,10 @@ public sealed partial class MainForm
     // The mode changed (always on the interface thread).
     private void OnTypingModeChanged(TypingMode mode)
     {
-        notification.Label = translator.ModeLabel;
+        NameTypingEverywhere();
         UpdateStatus(translator.Enabled);
 
-        if (currentPage is "Setup" or "Typing" or "TypingStyles")
+        if (currentPage is "Setup" or "Typing" or "TypingStyles" or "Shortcuts" or "Text" or "Learn")
             RefreshPage();
     }
 
@@ -102,6 +138,26 @@ public sealed partial class MainForm
 
             list.Add(Info(sample));
         }
+
+        list.Add(Info("SHORTCUTS"));
+        list.Add(Act("\uE765", $"Switch it on / off:  {FormatHotkey(toggleKey)}", () => BeginHotkeyBinding(toggleKey)));
+        list.Add(Act("\uE765", $"Next mode:  {KeyLabel("typing-mode")}", () => BeginShortcutBinding("typing-mode")));
+        list.Add(new MenuEntry(0, "\uE765", $"Hold the on / off key to open the menu: {HoldLabel()}", command: "hold"));
+        list.Add(new MenuEntry(0, "\uEA8F", "The pop-up when it switches...", targetPage: "Notifications"));
+
+        list.Add(Info("CONVERT WHAT YOU COPIED"));
+        list.Add(TextAction("\uE8AB", "Clipboard: English letters -> Russian", Transliterator.Convert));
+        list.Add(TextAction("\uE8AB", "Clipboard: Russian -> English letters", Transliterator.ToLatin));
+
+        int look = Math.Clamp(settings.WeirdStyle, 0, TextStyler.StyleCount - 1);
+        list.Add(TextAction("\uE8D2", $"Clipboard: weird text ({TextStyler.StyleNames[look]})", text => TextStyler.Apply(text, look, 4242)));
+
+        list.Add(Info("HELP"));
+        list.Add(Act("\uE946", "How to use it", () => Say("Typing converter",
+            "Letter conversion En -> Ru turns the English (Latin) letters you type into Russian (Cyrillic) letters, in any application " +
+            "(privet -> привет, shchuka -> щука). Weird text restyles your letters instead.\n\n" +
+            $"Tap {FormatHotkey(toggleKey)} to switch it on or off; hold it ({HoldLabel()}) to open the menu without switching.")));
+        list.Add(Act("\uE8D2", "Alphabet (which letters become which)", () => Say("Alphabet", Transliterator.DescribeAlphabet())));
 
         list.Add(BackEntry());
 

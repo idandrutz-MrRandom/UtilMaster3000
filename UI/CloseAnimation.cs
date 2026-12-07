@@ -14,7 +14,7 @@ namespace UtilMaster3000;
 /// </summary>
 internal static class CloseAnimation
 {
-    private const int BaseMs = 190;
+    private const int BaseMs = 130;
 
     /// <summary>Tests: how many frames the last fade drew.</summary>
     public static int LastFrames { get; private set; }
@@ -29,7 +29,8 @@ internal static class CloseAnimation
     }
 
     /// <param name="onStart">Anything that must go away at once (a floating bar owned by the window).</param>
-    public static void Attach(Form form, Action? onStart = null)
+    /// <param name="lasts">The window's own length of the fade, milliseconds, instead of the usual short one (0: none).</param>
+    public static void Attach(Form form, Action? onStart = null, Func<int>? lasts = null)
     {
         bool running = false;
         bool finished = false;
@@ -55,7 +56,10 @@ internal static class CloseAnimation
             if (Theme.AnimationScale >= 30)
                 return;                                  // animations are off: close at once
 
-            int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 260, 420);
+            int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 100, 220);
+
+            if (lasts != null && (ms = Math.Clamp(lasts(), 0, 1000)) == 0)
+                return;
 
             FadeGhost? ghost = FadeGhost.TryFromScreen(form.Bounds);
 

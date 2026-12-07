@@ -80,7 +80,6 @@ internal sealed partial class VideoEditorForm
     /// <summary>Put the panels where the layout says: edge, order, size, shown or hidden.</summary>
     public void ApplyLayout()
     {
-        MarkPictureStale();
         SuspendLayout();
 
         // Docking is worked out from the last control back to the first, so the outermost panel goes last.
@@ -323,7 +322,7 @@ internal sealed partial class VideoEditorForm
 
         layoutGhost?.Dispose();
         layoutGhost = old;
-        layoutFadeMs = (int)Math.Clamp(150 / Math.Max(0.2, Theme.AnimationScale), 140, 360);
+        layoutFadeMs = (int)Math.Clamp(100 / Math.Max(0.2, Theme.AnimationScale), 80, 220);
         layoutClock.Restart();
 
         layoutFade ??= NewLayoutFade();

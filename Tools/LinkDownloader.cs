@@ -148,13 +148,13 @@ internal static class LinkDownloader
 
         List<string> args = new()
         {
-            "--no-playlist", "--no-warnings", "--newline", "--no-mtime", "--windows-filenames",
-            "--trim-filenames", "120",
+            "--no-playlist", "--no-warnings", "--newline", "--no-mtime",
             "--retries", "5", "--fragment-retries", "5",
-            "-o", Path.Combine(folder, "%(title)s [%(id)s].%(ext)s"),
             "--print", "after_move:filepath",
             "--progress-template", "download:GR|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s|%(progress.downloaded_bytes)s"
         };
+
+        args.AddRange(YtDlp.OutputName(folder));
 
         if (audioOnly)
         {

@@ -30,8 +30,10 @@ public sealed partial class MainForm : Form
     private int searchExtra;
     private int Chrome => 100 + searchExtra;
 
-    // Pixels of this colour are see-through (TransparencyKey).
-    private static readonly Color KeyColor = Color.FromArgb(1, 1, 1);
+    // Pixels of this colour are see-through (TransparencyKey). It must be a colour nothing else paints: it was (1, 1, 1),
+    // which a row fading between a black theme and its highlight passes through, so rows flashed see-through under the mouse.
+    // Greys and the usual fades never have more blue than red with no green at all.
+    internal static readonly Color KeyColor = Color.FromArgb(3, 0, 5);
 
     private static Color BackgroundColor => Theme.Background;
 
@@ -161,7 +163,7 @@ public sealed partial class MainForm : Form
     {
         Text = "UtilMaster3000";
 
-        startHidden = Environment.GetCommandLineArgs()
+        startHidden = AdminTask.AtLogin || Environment.GetCommandLineArgs()
             .Any(arg => arg.Equals(
                 "--startup",
                 StringComparison.OrdinalIgnoreCase
@@ -195,6 +197,11 @@ public sealed partial class MainForm : Form
         WpfLite.Light = settings.LightVideoWindows;
         ApplyCapsLockSetting();
         FormClosed += (_, _) => capsLock.Dispose();
+        After(700, ApplyCursorSettings);               // cursor effects and own pointers, when left on
+        FormClosed += (_, _) => EndCursorEffects();
+        After(900, ApplyDockBarSetting);              // the desktop bar, when it was left on
+        After(5000, PrepareAppGrid);                  // the app menu ready to appear, when it is the main menu
+        FormClosed += (_, _) => dockBar?.Close();      // (gives its strip of the screen back)
         Theme.Configure(settings);
         Theme.ConfigureAssets(settings);
         ClientSize = new Size(WindowWidth, ClientSize.Height);
@@ -292,14 +299,16 @@ public sealed partial class MainForm : Form
         trayMenu.Items.Add(
             "Open launcher",
             null,
-            (_, _) => OpenLauncher()
+            (_, _) => OpenMainMenu()
         );
 
-        trayMenu.Items.Add(
-            "Toggle letter conversion En -> Ru",
+        trayTypingItem = trayMenu.Items.Add(
+            "Typing converter on / off",
             null,
             (_, _) => ToggleTyping()
         );
+
+        NameTypingEverywhere();
 
         trayMenu.Items.Add(
             "UtilTube (YouTube)",
@@ -328,7 +337,7 @@ public sealed partial class MainForm : Form
         trayIcon.ContextMenuStrip = trayMenu;
         trayIcon.Visible = true;
 
-        trayIcon.DoubleClick += (_, _) => OpenLauncher();
+        trayIcon.DoubleClick += (_, _) => OpenMainMenu();
     }
 
     private void TrackForeground()
@@ -458,7 +467,7 @@ public sealed partial class MainForm : Form
             BeginInvoke(new Action(() =>
             {
                 ShowPage(PageToOpen());
-                OpenLauncher();
+                OpenMainMenu();
             }));
         }
         catch (InvalidOperationException)
@@ -469,9 +478,9 @@ public sealed partial class MainForm : Form
 
     private void ToggleLauncher()
     {
-        // While recording, the launcher shortcut stops the recording, unless
-        // the setting lets the menu open during a recording.
-        if (IsRecording && !settings.MenuWhileRecording)
+        // The menu opens during a recording like at any other time, unless the
+        // setting makes the menu shortcut stop the recording.
+        if (IsRecording && settings.MenuKeyStopsRecording)
         {
             StopRecording();
             return;
@@ -480,6 +489,12 @@ public sealed partial class MainForm : Form
         if (Visible && !hiding && Native.GetForegroundWindow() == Handle)
         {
             HideToTray();
+            return;
+        }
+
+        if (settings.AppGrid.ReplacesMenu)
+        {
+            ToggleAppGrid();
             return;
         }
 
@@ -554,7 +569,7 @@ public sealed partial class MainForm : Form
             SaveSettings();
             ShowPage("Guide");
         }
-        else if (ShouldShowWhatsNew())
+        else if (currentPage == "home" && ShouldShowWhatsNew())     // (not over a page that was asked for)
         {
             // After an update: a short tutorial on what was added.
             ShowPage("WhatsNew");
@@ -583,7 +598,7 @@ public sealed partial class MainForm : Form
     {
         base.OnDeactivate(e);
 
-        if (!settings.HideOnFocusLoss || waitingForHotkey)
+        if (!settings.HideOnFocusLoss || waitingForHotkey || StaysOpenForKeys)
             return;
 
         // Dialogs we open ourselves also deactivate this form, so only
@@ -1174,7 +1189,7 @@ public sealed partial class MainForm : Form
                 row.MouseWheel += OnListWheel;
 
                 if (animateIn)
-                    row.StartAppear(i * 0.03);
+                    row.StartAppear(i * 0.012);
 
                 rowsPanel.Controls.Add(row);
                 visibleRows.Add(row);
@@ -1372,9 +1387,16 @@ public sealed partial class MainForm : Form
         ClientSize = new Size(WindowWidth, clientHeight);
         statusLabel.Top = h - 28;
 
-        // Repaint the border so no old edges are left behind.
+        // Repaint the border so no old edges are left behind, and paint everything at once, in the same step as the resize:
+        // the window has see-through pixels, so a strip that is shown before it is painted lets what is behind show through.
         menuBox.Invalidate();
+
+        if (Visible && IsHandleCreated)
+            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0080 | 0x0100);   // paint what is newly uncovered, now (not everything again: that made it drag)
     }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern bool RedrawWindow(IntPtr window, IntPtr area, IntPtr region, uint flags);
 
     private void StartUi()
     {
@@ -1406,7 +1428,7 @@ public sealed partial class MainForm : Form
             if (dt <= 0 || Math.Abs(difference) < 0.01f)
                 scrollVisual = scrollTop;
             else
-                scrollVisual += difference * (float)(1 - Math.Exp(-dt / 0.06));
+                scrollVisual += difference * (float)(1 - Math.Exp(-dt / 0.045));
 
             busy = true;
 
@@ -1428,7 +1450,7 @@ public sealed partial class MainForm : Form
         // Window height: exponential ease-out.
         if (Math.Abs(menuHeightTarget - menuHeightCurrent) > 0.5f)
         {
-            double k = 1 - Math.Exp(-dt / 0.055);
+            double k = 1 - Math.Exp(-dt / 0.038);
 
             SetMenuHeight(
                 menuHeightCurrent +
@@ -1454,7 +1476,7 @@ public sealed partial class MainForm : Form
         // Launcher fade in / out.
         if (Math.Abs(Opacity - targetOpacity) > 0.001)
         {
-            double step = dt / 0.14;
+            double step = dt / 0.09;
 
             Opacity = Opacity < targetOpacity
                 ? Math.Min(targetOpacity, Opacity + step)
@@ -1599,7 +1621,7 @@ public sealed partial class MainForm : Form
             holdFired = true;
 
             ShowPage(PageToOpen());
-            OpenLauncher();
+            OpenMainMenu();
         }
     }
 
@@ -1649,7 +1671,7 @@ public sealed partial class MainForm : Form
         {
             TypingMode.Off => "letter conversion: disabled",
             TypingMode.Weird => enabled ? "● WEIRD TEXT: ON" : "○ WEIRD TEXT: OFF",
-            _ => enabled ? "● Letter conversion En -> Ru: ON" : "○ Letter conversion En -> Ru: OFF"
+            _ => enabled ? $"● {TypingName}: ON" : $"○ {TypingName}: OFF"
         };
 
         Color color = translator.Mode == TypingMode.Off

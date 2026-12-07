@@ -126,7 +126,8 @@ public sealed partial class MainForm
 
     private void After(int milliseconds, Action action)
     {
-        System.Windows.Forms.Timer timer = new() { Interval = milliseconds };
+        // A timer refuses 0 (a macro or capture with no wait asks for it): "right after this" is 1 ms.
+        System.Windows.Forms.Timer timer = new() { Interval = Math.Max(1, milliseconds) };
 
         timer.Tick += (_, _) =>
         {
@@ -205,16 +206,7 @@ public sealed partial class MainForm
         {
             ["Learn"] = Renumber(new[]
             {
-                Act("", "How it works", () => Say("How it works",
-                    "Letter conversion En -> Ru turns the English (Latin) letters you type into Russian (Cyrillic) letters, in any application.")),
-
-                Act("", "Examples", () => Say("Examples",
-                    "privet -> привет\n\nshchuka -> щука\n\nzhuk -> жук\n\nyu -> ю")),
-
-                Act("", "Using letter conversion En -> Ru", () => Say("Using letter conversion En -> Ru",
-                    $"Tap {FormatHotkey(toggleKey)} to turn letter conversion En -> Ru on or off.\n\n" +
-                    $"Hold it ({HoldLabel()}) to open this menu without toggling.\n\n" +
-                    $"{FormatHotkey(launcherKey)} also opens the menu.")),
+                TypingRow(),
 
                 Act("", "Search tips", () => Say("Search tips",
                     "On the home screen just start typing:\n\n" +
@@ -226,8 +218,6 @@ public sealed partial class MainForm
                     "github.com     open a website\n" +
                     "anything else  windows, files, web search")),
 
-                Act("", "Alphabet", () => Say("Alphabet",
-                    Transliterator.DescribeAlphabet())),
 
                 BackEntry()
             }),
@@ -258,10 +248,16 @@ public sealed partial class MainForm
                                 "Click = next mode, right-click = previous."),
                 new MenuEntry(0, "", "Shortcuts...", targetPage: "Shortcuts"),
                 new MenuEntry(0, "", $"Hold to open menu: {HoldLabel()}", command: "hold"),
-                new MenuEntry(0, "\uE765", $"Typing mode: {ModeNames[(int)translator.Mode]}...", targetPage: "Typing"),
-                new MenuEntry(0, "", $"Letter conversion En -> Ru now: {OnOff(translator.Enabled)}", command: "toggle"),
+                TypingRow(),
+                AppMenuRow(),
+                DockBarRow(),
+                BarStyleRow(),
+                MediaCardRow(),
+                CursorFxRow(),
                 new MenuEntry(0, "", $"Hide on focus loss: {OnOff(settings.HideOnFocusLoss)}", command: "focus-hide"),
                 CapsLockRow(),
+                CapsModeRow(),
+                CapsGamesRow(),
                 new MenuEntry(0, "\uE700", $"Slide-out menus on hover: {OnOff(settings.HoverSubmenus)}",
                     run: () =>
                     {
@@ -287,6 +283,7 @@ public sealed partial class MainForm
                     "How long you rest on a row with long text before it unfolds and pushes the rows below down. \"never\" keeps rows still."),
                 new MenuEntry(0, "", $"Start with Windows: {OnOff(StartupManager.IsEnabled())}", command: "startup"),
                 AdminRow(),
+                AdminSilentRow(),
                 new MenuEntry(0, "", $"Web search: {SearchEngines[EngineIndex()].Name}", command: "engine"),
                 new MenuEntry(0, "", "Reset settings", command: "reset"),
                 BackEntry()
@@ -295,7 +292,7 @@ public sealed partial class MainForm
             ["About"] = Renumber(new[]
             {
                 Act("", "UtilMaster3000", () => Say("UtilMaster3000",
-                    "A lightweight offline launcher with letter conversion En -> Ru and a pile of everyday utilities.")),
+                    "A lightweight offline launcher with a typing converter (English letters to Russian, or weird text) and a pile of everyday utilities.")),
 
                 new MenuEntry(0, "", "What's new...", targetPage: "WhatsNew"),
                 new MenuEntry(0, "", $"Updates (version {Updater.Pretty(Updater.Current)})...", targetPage: "Updates"),
@@ -568,8 +565,7 @@ public sealed partial class MainForm
 
     private List<MenuEntry> BuildTextPage() => Renumber(new[]
     {
-        TextAction("", "Letter conversion En -> Ru", Transliterator.Convert),
-        TextAction("", "Letter conversion Ru -> En", Transliterator.ToLatin),
+        TypingRow(),
         TextAction("", "UPPERCASE", TextTools.Upper),
         TextAction("", "lowercase", TextTools.Lower),
         TextAction("", "Title Case", TextTools.Title),
@@ -597,7 +593,9 @@ public sealed partial class MainForm
     {
         List<MenuEntry> list = new()
         {
+            Act("\uE71D", $"App menu  ({KeyLabel("appgrid")})", ToggleAppGrid),
             Act("\uE714", "UtilTube  (YouTube, offline)", () => OpenTube(null)),
+            Act("\uE8D6", "UtilMusic  (your playlists, offline)", MusicWindow.Open),
 
             new MenuEntry(0, "\uE896", "Download by link", targetPage: "Grab"),
             new MenuEntry(0, "", "Create shortcut...", targetPage: "MakeShortcut"),
@@ -1764,15 +1762,12 @@ public sealed partial class MainForm
                 break;
 
             case "status":
-                Say("Letter conversion En -> Ru",
-                    translator.Enabled
-                        ? "Letter conversion En -> Ru is currently ON."
-                        : "Letter conversion En -> Ru is currently OFF.");
+                Say("Typing converter", $"The typing converter is: {TypingState}.");
                 break;
 
             case "shortcut":
                 Say("Keyboard shortcuts",
-                    $"Letter conversion En -> Ru: {FormatHotkey(toggleKey)}  (hold: {HoldLabel()})\n" +
+                    $"{TypingName}: {FormatHotkey(toggleKey)}  (hold: {HoldLabel()})\n" +
                     $"Launcher: {FormatHotkey(launcherKey)}");
                 break;
 

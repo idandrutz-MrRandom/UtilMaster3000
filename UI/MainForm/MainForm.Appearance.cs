@@ -334,6 +334,8 @@ public sealed partial class MainForm
                     "update this menu while you drag, sliders and the background picture. " +
                     "The lists below do the same one value at a time."),
             ThemeRow(),
+            BarStyleRow(),
+            MediaCardRow(),
             new MenuEntry(0, "\uE790", "Colours...", targetPage: "StyleColours"),
             new MenuEntry(0, "\uE8A9", "Layout and animation...", targetPage: "StyleLayout"),
             new MenuEntry(0, "\uE8D2", "Text and font...", targetPage: "StyleText"),

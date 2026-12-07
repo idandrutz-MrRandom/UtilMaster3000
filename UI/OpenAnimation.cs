@@ -14,7 +14,7 @@ namespace UtilMaster3000;
 /// </summary>
 internal static class OpenAnimation
 {
-    private const int BaseMs = 200;
+    private const int BaseMs = 130;
 
     /// <summary>Tests: how many frames the last fade drew.</summary>
     public static int LastFrames { get; private set; }
@@ -114,7 +114,7 @@ internal static class OpenAnimation
             return true;
         }
 
-        int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 260, 420);
+        int ms = (int)Math.Clamp(BaseMs / Math.Max(0.2, Theme.AnimationScale), 110, 240);
         Stopwatch clock = Stopwatch.StartNew();
         int frames = 0;
 
@@ -148,7 +148,7 @@ internal static class OpenAnimation
 
             Stopwatch settle = Stopwatch.StartNew();
 
-            while (settle.ElapsedMilliseconds < 220)
+            while (settle.ElapsedMilliseconds < 90)
             {
                 Application.DoEvents();
                 Thread.Sleep(10);
@@ -165,7 +165,7 @@ internal static class OpenAnimation
 
             fadeOut.Tick += (_, _) =>
             {
-                double u = Math.Min(1.0, away.ElapsedMilliseconds / 160.0);
+                double u = Math.Min(1.0, away.ElapsedMilliseconds / 80.0);
 
                 ghost.SetAlpha((byte)Math.Round(255 * (1 - u)));
 

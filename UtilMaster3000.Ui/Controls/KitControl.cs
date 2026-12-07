@@ -40,9 +40,12 @@ public abstract class KitControl : Control
     {
     }
 
+    /// <summary>Paints what is behind the content. Override when the control sits on a picture of its own.</summary>
+    protected virtual void ClearBackground(Graphics g) => Kit.Style.Clear(g, this, BackgroundColour);
+
     protected sealed override void OnPaint(PaintEventArgs e)
     {
-        Kit.Style.Clear(e.Graphics, this, BackgroundColour);
+        ClearBackground(e.Graphics);
         PaintContent(e.Graphics);
     }
 

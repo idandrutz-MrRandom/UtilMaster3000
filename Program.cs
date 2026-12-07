@@ -60,12 +60,37 @@ internal static class Program
         if (waitIndex >= 0 && waitIndex + 1 < args.Length && int.TryParse(args[waitIndex + 1], out int waitFor))
             Elevation.WaitForExit(waitFor, 20_000);
 
-        // Setup > Run as administrator: this copy asks Windows once, then the administrator copy takes over.
-        // (Not when a copy already runs: a second start only has to show it.)
-        if (!Elevation.IsElevated && !Elevation.AnotherCopyRuns(InstanceName) && AppSettings.Load().RunAsAdmin)
+        // Started by the scheduled task (administrator without asking): it says whether this was the start at login.
+        if (args.Any(a => a.Equals("--from-task", StringComparison.OrdinalIgnoreCase)))
         {
-            if (Elevation.Relaunch(args))
-                return;
+            AdminTask.ReadNote();
+
+            if (AdminTask.AtLogin)
+                args = args.Append("--startup").ToArray();
+        }
+
+        // Setup > Run as administrator: this copy asks Windows once, then the administrator copy takes over. With "don't ask
+        // again" the scheduled task starts it instead; the question only comes back for a newer build.
+        // (Not when a copy already runs: a second start only has to show it.)
+        if (!Elevation.AnotherCopyRuns(InstanceName) && AppSettings.Load() is { RunAsAdmin: true } admin)
+        {
+            string here = AppContext.BaseDirectory, exe = Environment.ProcessPath ?? "";
+
+            if (!Elevation.IsElevated)
+            {
+                if (admin.AdminWithoutAsking && !AdminTask.Newer(here, exe) &&
+                    AdminTask.Run(args.Any(a => a.Equals("--startup", StringComparison.OrdinalIgnoreCase))))
+                {
+                    return;
+                }
+
+                if (Elevation.Relaunch(args))
+                    return;
+            }
+            else if (admin.AdminWithoutAsking && (AdminTask.Newer(here, exe) || !AdminTask.Exists()))
+            {
+                AdminTask.Install(here, exe);
+            }
         }
 
         using Mutex? instance = Elevation.CreateInstanceLock(InstanceName, out bool first);
@@ -137,6 +162,10 @@ internal static class Program
         {
             // Nowhere to write: still show the message below.
         }
+
+        // Going down: Windows gets its mouse pointers back.
+        if (fatal)
+            SystemCursors.Restore();
 
         // One message per run for errors the program survives; always for fatal ones.
         if (!fatal && Interlocked.Increment(ref reported) > 1)

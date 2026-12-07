@@ -54,7 +54,12 @@ internal static class ShortcutCatalog
         new("code-format", "Code mode: format selection", Ctrl | Alt, 0x46),
         new("sticky-new", "Sticky note: new", Ctrl | Alt, 0x4E),
         new("sticky-show", "Sticky notes: show / hide all", Ctrl | Alt | Shift, 0x4E),
-        new("dictate", "Dictation: start / stop", Ctrl | Alt, 0x44)
+        new("dictate", "Dictation: start / stop", Ctrl | Alt, 0x44),
+        new("appgrid", "App menu: open / close", Ctrl | Alt, 0x41),
+        new("typing-mode", "Typing converter: next mode", 0, 0),
+        new("bar-toggle", "Desktop bar: show / hide", Ctrl | Alt, 0x42),
+        new("cursor-fx", "Cursor effects: on / off", 0, 0),
+        new("rec-mic", "Recording: microphone on / off", 0, 0)
     };
 
     public static ShortcutBinding Get(AppSettings settings, Info info) =>
@@ -175,6 +180,12 @@ internal sealed class PrintScreenHook : IDisposable
 
     public bool Capturing => capture != null;
 
+    /// <summary>Asked when a volume, play / next / previous / stop key goes down: true takes the key from everything else.</summary>
+    public Func<int, bool>? TakeMediaKey { get; set; }
+
+    /// <summary>A media or volume key went down (only seen: it is passed on as usual). Handlers must return quickly.</summary>
+    public Action<int>? MediaKey { get; set; }
+
     /// <summary>While capturing: the modifiers held right now (live).</summary>
     public Action<uint>? CaptureModifiers { get; set; }
 
@@ -208,6 +219,18 @@ internal sealed class PrintScreenHook : IDisposable
 
                     CaptureModifiers?.Invoke(now);
                 }
+
+                // (volume keys repeat while held and act each time; the others act once, and the release is taken too)
+                bool repeats = vk is 0xAE or 0xAF;
+
+                if (down && capture == null && vk is >= 0xAD and <= 0xB3 && ((!repeats && swallowed.Contains(vk)) || TakeMediaKey?.Invoke(vk) == true))
+                {
+                    swallowed.Add(vk);
+                    return (IntPtr)1;
+                }
+
+                if (down && capture == null && vk is >= 0xAD and <= 0xB3)
+                    MediaKey?.Invoke(vk);
 
                 if (!IsModifierKey(vk))
                 {

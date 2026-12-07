@@ -57,6 +57,7 @@ internal static class IconCache
     public static string KeyFor(string path)
     {
         if (path == "dir:" ||
+            path.StartsWith("large:", StringComparison.Ordinal) ||
             path.StartsWith("shell:", StringComparison.OrdinalIgnoreCase))
         {
             return path;
@@ -75,11 +76,13 @@ internal static class IconCache
 
     /// <summary>Loads in the background; <paramref name="done"/> runs on the worker thread.</summary>
     public static void Request(string path, Action<Bitmap?> done) =>
-        Queue.Add((path, done));
+        (path.StartsWith("large:", StringComparison.Ordinal) ? LargeQueue : Queue).Add((path, done));
 
-    private static void Worker()
+    private static void Worker() => Serve(Queue);
+
+    private static void Serve(BlockingCollection<(string Path, Action<Bitmap?> Done)> queue)
     {
-        foreach (var (path, done) in Queue.GetConsumingEnumerable())
+        foreach (var (path, done) in queue.GetConsumingEnumerable())
         {
             string key = KeyFor(path);
 
@@ -108,8 +111,163 @@ internal static class IconCache
         }
     }
 
+    // A big, sharp icon (the app menu): the key is "large:<pixels>:<path>". Asking Windows for one takes up to a few tens of
+    // milliseconds, so they have threads of their own (the menu's small icons never wait behind them) and are kept on disk:
+    // the next time, even after a restart, they are there at once.
+    public static string LargeKey(string path, int pixels) => $"large:{pixels}:{path}";
+
+    private static BlockingCollection<(string Path, Action<Bitmap?> Done)>? largeQueue;
+
+    private static BlockingCollection<(string Path, Action<Bitmap?> Done)> LargeQueue
+    {
+        get
+        {
+            if (largeQueue != null)
+                return largeQueue;
+
+            BlockingCollection<(string, Action<Bitmap?>)> queue = new();
+
+            for (int i = 0; i < 3; i++)
+            {
+                Thread worker = new(() => Serve(queue)) { IsBackground = true, Name = "BigIconLoader" };
+                worker.SetApartmentState(ApartmentState.STA);
+                worker.Start();
+            }
+
+            return largeQueue = queue;
+        }
+    }
+
+    private static string DiskPath(string key) => System.IO.Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "UtilMaster3000", "app-icons",
+        Convert.ToHexString(System.Security.Cryptography.SHA1.HashData(System.Text.Encoding.UTF8.GetBytes(key.ToLowerInvariant()))) + ".png");
+
+    private static Bitmap? LoadLarge(string key)
+    {
+        string file = DiskPath(key);
+
+        try
+        {
+            // Kept for two weeks (an app that changes its icon is picked up then).
+            if (File.Exists(file) && DateTime.Now - File.GetLastWriteTime(file) < TimeSpan.FromDays(14))
+            {
+                using Bitmap kept = new(file);
+                return new Bitmap(kept);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            // Unreadable: ask Windows again.
+        }
+
+        Bitmap? fresh = FromShell(key);
+
+        if (fresh != null)
+        {
+            try
+            {
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(file)!);
+                fresh.Save(file, System.Drawing.Imaging.ImageFormat.Png);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ExternalException)
+            {
+                // Not kept: it is asked for again next time.
+            }
+        }
+
+        return fresh;
+    }
+
+    private static Bitmap? FromShell(string key)
+    {
+        string[] parts = key.Split(':', 3);
+        int pixels = int.Parse(parts[1]);
+        string path = parts[2];
+        Guid factoryId = typeof(IShellItemImageFactory).GUID;
+
+        if (SHCreateItemFromParsingName(path, IntPtr.Zero, factoryId, out IShellItemImageFactory? factory) != 0 || factory == null)
+            return null;
+
+        try
+        {
+            // icon only (never a document's preview), a bigger one is fine
+            if (factory.GetImage(new NativeSize { Width = pixels, Height = pixels }, 0x4 | 0x1, out IntPtr handle) != 0 || handle == IntPtr.Zero)
+                return null;
+
+            try
+            {
+                return WithAlpha(handle);
+            }
+            finally
+            {
+                DeleteObject(handle);
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(factory);
+        }
+    }
+
+    // The shell hands back a bitmap with see-through edges; the usual conversion would paint them black.
+    private static Bitmap? WithAlpha(IntPtr handle)
+    {
+        DibSection dib = default;
+
+        if (GetObject(handle, Marshal.SizeOf<DibSection>(), ref dib) == 0 || dib.Bits == IntPtr.Zero || dib.BitsPixel != 32)
+            return Image.FromHbitmap(handle);
+
+        using Bitmap view = new(dib.Width, dib.Height, dib.WidthBytes, System.Drawing.Imaging.PixelFormat.Format32bppPArgb, dib.Bits);
+        Bitmap copy = new(view);
+
+        if (dib.HeaderHeight > 0)
+            copy.RotateFlip(RotateFlipType.RotateNoneFlipY);   // stored bottom row first
+
+        return copy;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeSize
+    {
+        public int Width, Height;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DibSection
+    {
+        public int Type, Width, Height, WidthBytes;
+        public ushort Planes, BitsPixel;
+        public IntPtr Bits;
+        public int HeaderSize, HeaderWidth, HeaderHeight;
+        public ushort HeaderPlanes, HeaderBitCount;
+        public int Compression, SizeImage, XPels, YPels, ClrUsed, ClrImportant;
+        public int Mask0, Mask1, Mask2;
+        public IntPtr Section;
+        public int Offset;
+    }
+
+    [ComImport, Guid("bcc18b79-ba16-442f-80c4-8a59c30c463b"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    private interface IShellItemImageFactory
+    {
+        [PreserveSig]
+        int GetImage(NativeSize size, int flags, out IntPtr bitmap);
+    }
+
+    [DllImport("shell32.dll", CharSet = CharSet.Unicode)]
+    private static extern int SHCreateItemFromParsingName(string path, IntPtr bindContext, [MarshalAs(UnmanagedType.LPStruct)] Guid id,
+        [MarshalAs(UnmanagedType.Interface)] out IShellItemImageFactory? item);
+
+    [DllImport("gdi32.dll")]
+    private static extern int GetObject(IntPtr handle, int size, ref DibSection data);
+
+    [DllImport("gdi32.dll")]
+    private static extern bool DeleteObject(IntPtr handle);
+
     public static Bitmap? Load(string path)
     {
+        if (path.StartsWith("large:", StringComparison.Ordinal))
+            return LoadLarge(path);
+
         SHFILEINFO info = new();
         uint size = (uint)Marshal.SizeOf<SHFILEINFO>();
 

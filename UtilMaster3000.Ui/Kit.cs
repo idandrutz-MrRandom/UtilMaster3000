@@ -32,6 +32,9 @@ public interface IUiStyle
     /// <summary>A font of the style at the given design size.</summary>
     Font Font(float size = 9f, FontStyle style = FontStyle.Regular);
 
+    /// <summary>The icon (glyph) font at the given size in points.</summary>
+    Font Icons(float size = 10f);
+
     /// <summary>Paints the control's background (the style may show a picture behind panels).</summary>
     void Clear(Graphics g, Control control, Color fallback);
 }
@@ -63,6 +66,8 @@ public static class Kit
         public int Scale(int designPixels) => (int)Math.Round(designPixels * Zoom);
 
         public Font Font(float size = 9f, FontStyle style = FontStyle.Regular) => new("Segoe UI", size, style);
+
+        public Font Icons(float size = 10f) => new("Segoe MDL2 Assets", size);
 
         public void Clear(Graphics g, Control control, Color fallback) => g.Clear(fallback);
     }

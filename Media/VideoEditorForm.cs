@@ -179,9 +179,6 @@ internal sealed partial class VideoEditorForm : Form
         view.Thumbnail = ThumbnailFor;
         view.Seeked += t => GoTo(t);
         view.SelectionChanged += OnSelectionChanged;
-        view.SelectionChanged += MarkPictureStale;
-        view.ItemsEdited += MarkPictureStale;
-        view.Seeked += _ => MarkPictureStale();
         // Not on every mouse move of a drag (the panel is rebuilt once, when the mouse is let go).
         view.ItemsEdited += () =>
         {
@@ -198,7 +195,6 @@ internal sealed partial class VideoEditorForm : Form
         view.ExternalDrop += OnTimelineDrop;
 
         project.Changed += OnProjectChanged;
-        project.Changed += MarkPictureStale;
 
         media.MediaOpened += (_, _) => OnMediaOpened();
         media.MediaEnded += (_, _) => AdvanceClip();
@@ -233,14 +229,15 @@ internal sealed partial class VideoEditorForm : Form
         MenuSkin.Look = settings.EditorLook;
 
         // The smooth fade when closed, like UtilTube's player (the save question above is asked before it starts).
-        CloseAnimation.Attach(this, () =>
+        // Sound and the floating windows stop at once; Windows scales the window away.
+        FormClosed += (_, _) =>
         {
             clockTimer.Stop();
             media.Pause();
             StopAudio();
             styleWindow?.Close();
             guideWindow?.Close();
-        });
+        };
 
         Shown += (_, _) =>
         {
@@ -604,14 +601,17 @@ internal sealed partial class VideoEditorForm : Form
             return;
         }
 
-        // A picture of the window grows into the new one (see MorphTo); without animation Windows just changes it.
-        Rectangle expected = maximised ? RestoreBounds : Screen.FromControl(this).WorkingArea;
+        // Windows grows or shrinks the window itself (see CreateParams below).
+        WindowState = maximised ? FormWindowState.Normal : FormWindowState.Maximized;
+        SyncWindowState();
+    }
 
-        MorphTo(() =>
-        {
-            WindowState = maximised ? FormWindowState.Normal : FormWindowState.Maximized;
-            SyncWindowState();
-        }, expected);
+    protected override Size SizeFromClientSize(Size clientSize) => clientSize;
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        WindowMotion.Allow(this, Theme.AnimationScale < 30);
     }
 
     // The window was maximised, restored or snapped (by the button, the keyboard, a drag to an edge): the buttons and the edge follow.
@@ -639,8 +639,7 @@ internal sealed partial class VideoEditorForm : Form
             SendMessage(Handle, 0x000B, (IntPtr)1, IntPtr.Zero);   // on
         }
 
-        if (!morphing)   // (a maximise picture is being made: the window draws itself for it)
-            RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100);   // invalidate, erase, all children, update now
+        RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0001 | 0x0004 | 0x0080 | 0x0100);   // invalidate, erase, all children, update now
     }
 
     [System.Runtime.InteropServices.DllImport("user32.dll")]
@@ -1139,12 +1138,11 @@ internal sealed partial class VideoEditorForm : Form
         if (IsDisposed)
             return;
 
-        MarkPictureStale();
 
         EditorLook look = settings.EditorLook;
         EditorBackdrop.Use(look);
         backdropTimer.Enabled = EditorBackdrop.Animated;
-        Opacity = morphing ? 0 : Math.Clamp(look.WindowOpacity, 30, 100) / 100.0;   // (invisible while a maximise picture is moving: see MorphTo)
+        Opacity = Math.Clamp(look.WindowOpacity, 30, 100) / 100.0;
         // The controls first (they read the old size, even those that only inherit the window's font), then the window.
         // (The text size and the window's zoom together: see MenuSkin.TextPercent.)
         RefreshFonts(this, appliedFontScale / 100f, MenuSkin.TextPercent / 100f);
@@ -1175,6 +1173,24 @@ internal sealed partial class VideoEditorForm : Form
         List<(Control Control, float Size, FontStyle Style)> all = new();
         float ratio = newScale / Math.Max(0.3f, oldScale);
         HashSet<Control> keepSize = new(slots.Values.Select(s => (Control)s.Panel)) { centre, playerFrame, host };
+
+        // Nothing is laid out while hundreds of sizes and fonts change (each change laid its whole chain out again, which
+        // took most of a quarter second on maximising): every container once, at the end, the innermost first.
+        List<Control> held = new();
+
+        void Hold(Control parent)
+        {
+            if (parent.Controls.Count == 0)
+                return;
+
+            parent.SuspendLayout();
+            held.Add(parent);
+
+            foreach (Control child in parent.Controls)
+                Hold(child);
+        }
+
+        Hold(root);
 
         void Collect(Control parent)
         {
@@ -1215,13 +1231,23 @@ internal sealed partial class VideoEditorForm : Form
         Collect(root);
 
         foreach ((Control c, float size, FontStyle style) in all)
-            c.Font = MenuSkin.Font(size, style);
+        {
+            Font next = MenuSkin.Font(size, style);
+
+            if (!next.Equals(c.Font))
+                c.Font = next;
+        }
+
+        for (int i = held.Count - 1; i >= 0; i--)
+        {
+            if (!held[i].IsDisposed)
+                held[i].ResumeLayout(true);
+        }
 
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)
     {
-        ForgetLeftPicture();
         StopPanelDrag();
         zoomRepaint?.Dispose();
         backdropTimer.Stop();

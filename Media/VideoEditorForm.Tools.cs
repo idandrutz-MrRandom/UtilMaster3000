@@ -175,7 +175,6 @@ internal sealed partial class VideoEditorForm
 
     private void ShowTool(int index)
     {
-        MarkPictureStale();
 
         for (int i = 0; i < toolPages.Count; i++)
             toolPages[i].Visible = i == index;

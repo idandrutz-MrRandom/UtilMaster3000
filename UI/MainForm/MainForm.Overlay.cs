@@ -74,6 +74,17 @@ public sealed partial class MainForm
 
         private double Scale => Math.Clamp(shownScale, 50, 300) / 100.0;
 
+        /// <summary>How solid it is wanted right now (the see-through setting, or less once it has not been looked at).</summary>
+        public void Fade(double wanted)
+        {
+            if (Math.Abs(Opacity - wanted) < 0.01)
+                return;
+
+            Opacity = Math.Abs(wanted - Opacity) < 0.12 ? wanted : Opacity + Math.Sign(wanted - Opacity) * 0.12;
+        }
+
+        public double Solid => Math.Clamp(shownOpacity, 20, 100) / 100.0;
+
         public void SetLines(
             List<(Color Dot, string Text)> newLines,
             NotificationPosition position, int scalePercent, int opacityPercent)
@@ -107,7 +118,7 @@ public sealed partial class MainForm
             shownOpacity = opacityPercent;
 
             if (opacityChanged)
-                Opacity = Math.Clamp(opacityPercent, 20, 100) / 100.0;
+                Opacity = Math.Clamp(opacityPercent, 20, 100) / 100.0;      // (the fading goes on from here)
 
             double s = Scale;
             Rectangle area = Screen.PrimaryScreen!.WorkingArea;
@@ -239,8 +250,8 @@ public sealed partial class MainForm
             if (!screenRecordWatch.IsRunning)
                 screenRecordWatch.Restart();
 
-            string a = StopKey("rec-area", settings.PrintScreenKeys);
-            string b = StopKey("rec-full", settings.PrintScreenKeys);
+            string a = StopKey("rec-area", true);
+            string b = StopKey("rec-full", true);
             string keys = a == b
                 ? a
                 : a.StartsWith("press ") && b.StartsWith("press ")
@@ -272,14 +283,20 @@ public sealed partial class MainForm
         {
             if (banner != null && banner.Visible)
                 banner.Hide();
+        }
+        else
+        {
+            banner ??= new StatusBanner();
+            banner.SetLines(lines, settings.BannerPosition, settings.BannerScale, settings.BannerOpacityPercent);
 
-            return;
+            if (!banner.Visible)
+            {
+                banner.Show();
+                bannerLooked = Environment.TickCount64;     // a new banner is solid for a moment
+            }
         }
 
-        banner ??= new StatusBanner();
-        banner.SetLines(lines, settings.BannerPosition, settings.BannerScale, settings.BannerOpacityPercent);
-
-        if (!banner.Visible)
-            banner.Show();
+        RecordControlsTick();
+        FadeBanner();
     }
 }

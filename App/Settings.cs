@@ -63,8 +63,25 @@ internal sealed class AppSettings
 
     public bool HideOnFocusLoss { get; set; }
 
+    // The desktop bar: where it is, its look and what is on it.
+    public DockBarSettings DockBar { get; set; } = new();
+
+    // The card with what is playing (media keys, and the desktop bar).
+    public MediaCardSettings MediaCard { get; set; } = new();
+
+    // Click effects, halo, trail and your own mouse pointers.
+    public CursorSettings CursorFx { get; set; } = new();
+
+    // The app menu (a full-screen grid of the tools): its look, favourites and order.
+    public AppGridSettings AppGrid { get; set; } = new();
+
     // Setup > Disable Caps Lock: the Caps Lock key does nothing while the program runs.
     public bool DisableCapsLock { get; set; }
+
+    // Disabled means: no capitals but the key still reaches programs (true), or the key does nothing (false); and the
+    // programs (process names) where the key is left alone until you leave them.
+    public bool CapsKeepKey { get; set; } = true;
+    public System.Collections.Generic.List<string> CapsGames { get; set; } = new() { "RobloxPlayerBeta" };
 
     /// <summary>Menus slide out beside the launcher when you rest the mouse on them.</summary>
     // How long the pointer must rest on a row before a slide-out menu opens (ms).
@@ -145,6 +162,19 @@ internal sealed class AppSettings
 
     // Screen recordings (MP4) also capture the sound the PC is playing.
     public bool RecordSound { get; set; } = true;
+
+    // Recording sound: the microphone (on from the start or not, which one), how loud each is in the video, cleaning the voice,
+    // and the buttons beside the "recording" banner.
+    public bool RecordMic { get; set; }
+    public string RecordMicDevice { get; set; } = "";
+    public int RecordPcVolume { get; set; } = 100;
+    public int RecordMicVolume { get; set; } = 100;
+    public bool RecordCleanVoice { get; set; } = true;
+    public bool RecordControls { get; set; } = true;
+
+    // The "what is running" banner turns see-through after this many seconds without the mouse on it (0: never), to this percent.
+    public int BannerFadeSeconds { get; set; } = 2;
+    public int BannerFadePercent { get; set; } = 25;
     // What the typing converter does: 0 = Russian, 1 = Weird text, 2 = Off.
     public int TypingMode { get; set; }
 
@@ -167,6 +197,9 @@ internal sealed class AppSettings
 
     // Macros
     public bool MacroHotkeysOn { get; set; } = true;
+
+    // The autoclicker and macro keys start something only while their page of the menu is open.
+    public bool AutoKeysNeedPage { get; set; } = true;
     public int MacroRepeat { get; set; } = 1;
     public int MacroSpeedPercent { get; set; } = 100;
     public bool MacroRecordMoves { get; set; } = true;
@@ -175,9 +208,9 @@ internal sealed class AppSettings
     // A finished recording is also put on the clipboard (and its history).
     public bool RecordToClipboard { get; set; } = true;
 
-    // While a screen recording runs, the launcher shortcut opens the menu
-    // (true) instead of stopping the recording (false, the old behaviour).
-    public bool MenuWhileRecording { get; set; }
+    // While a screen recording runs, the menu shortcut opens the menu as usual and only the recording shortcuts
+    // stop it. True: the menu shortcut stops the recording instead (how it used to be).
+    public bool MenuKeyStopsRecording { get; set; }
 
     // The set-up guide opens by itself once, on the very first start.
     public bool GuideShown { get; set; }
@@ -189,6 +222,9 @@ internal sealed class AppSettings
     // Start the app with administrator rights (one Windows question per start), so shortcuts also work
     // while a window that runs as administrator (Task Manager...) is focused.
     public bool RunAsAdmin { get; set; }
+
+    // ... and started through a scheduled task, so Windows asks only the first time (see Core/AdminTask.cs).
+    public bool AdminWithoutAsking { get; set; }
 
     // True once the user picked a mode (so the question is not asked again).
     public bool ModeChosen { get; set; }

@@ -329,6 +329,7 @@ public sealed partial class MainForm
 
         list.Add(Act("", $"Record key: {recKey}", () => BeginShortcutBinding("macro-record")));
         list.Add(Act("", $"Play key: {playKey}", () => BeginShortcutBinding("macro-play")));
+        list.Add(AutoKeysRow());
 
         List<Macro> macros = Macro.LoadAll();
 

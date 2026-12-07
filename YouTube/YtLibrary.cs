@@ -676,6 +676,29 @@ internal sealed class TubeLibrary
         Changed();
     }
 
+    private bool Holds(TubeVideo video)
+    {
+        lock (gate)
+            return data.Videos.Contains(video);
+    }
+
+    /// <summary>What an unfinished download leaves: ".part", ".ytdl", separate picture and sound, half-merged files.</summary>
+    internal static bool IsPiece(string file) => System.Text.RegularExpressions.Regex.IsMatch(Path.GetFileName(file),
+        @"\.(part|ytdl)$|\.part-Frag\d+|\.f\d+\.\w+$|\.temp\.\w+$", System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+
+    private void DeletePieces(string id)
+    {
+        try
+        {
+            foreach (string file in Directory.GetFiles(VideoFolder, "* [" + id + "].*").Where(IsPiece))
+                File.Delete(file);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Still held or gone: it stays until the video is deleted.
+        }
+    }
+
     private void DeleteFiles(TubeVideo video)
     {
         try
@@ -1628,6 +1651,10 @@ internal sealed class TubeLibrary
                 if (video.State == VideoState.None)
                     data.Videos.Remove(video);
             }
+
+            // Cancelled or deleted while saving: yt-dlp has let go of its pieces only now.
+            if (video.State == VideoState.None || !Holds(video))
+                DeleteFiles(video);
         }
         catch (Exception ex)
         {
@@ -1646,6 +1673,10 @@ internal sealed class TubeLibrary
                     video.State = VideoState.Failed;
                 }
             }
+
+            // Given up on: its half-saved pieces go (a finished file is left alone).
+            if (video.State == VideoState.Failed)
+                DeletePieces(video.Id);
         }
         finally
         {

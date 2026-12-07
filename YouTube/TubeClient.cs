@@ -132,7 +132,8 @@ internal sealed class TubeClient : Form
         {
             current = new TubeClient();
             current.FormClosed += (_, _) => current = null;
-            OpenAnimation.Show(current);
+            current.Show();                 // Windows scales it up (see WindowMotion)
+            current.Refresh();              // painted at once: the animation shows the window, not an empty frame
         }
         else
         {
@@ -163,7 +164,6 @@ internal sealed class TubeClient : Form
 
         // "Full windowed": fills the screen but keeps the taskbar visible. The size above
         // is what "Restore" goes back to.
-        MaximizedBounds = Screen.FromPoint(Cursor.Position).WorkingArea;
         WindowState = FormWindowState.Maximized;
 
         // The form's own colour shows in the padding all round: that is the frame.
@@ -205,8 +205,6 @@ internal sealed class TubeClient : Form
             iconTimer.Dispose();
         };
 
-        CloseAnimation.Attach(this);
-
         // Make sure background downloading is running.
         library.Start();
 
@@ -237,10 +235,17 @@ internal sealed class TubeClient : Form
         titleBar?.Invalidate();
     }
 
+    protected override CreateParams CreateParams => WindowMotion.Styles(base.CreateParams);
+
+    protected override Size SizeFromClientSize(Size clientSize) => clientSize;
+
     // No system frame: the edges and corners of the window still resize it.
     protected override void WndProc(ref Message m)
     {
         const int WM_NCHITTEST = 0x0084;
+
+        if (WindowMotion.Handle(this, ref m))
+            return;
 
         if (m.Msg != WM_NCHITTEST || WindowState != FormWindowState.Normal)
         {
@@ -3100,7 +3105,7 @@ internal sealed class TubeClient : Form
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
-        WindowStyle.ApplyTitleBar(this, TubeTheme.Background, TubeTheme.Strong);
+        WindowMotion.Allow(this, Theme.AnimationScale < 30);
     }
 
     protected override void OnFormClosed(FormClosedEventArgs e)

@@ -149,6 +149,30 @@ internal abstract class MenuWindow : Form
         Controls.Add(footer);
     }
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        WindowLook.Apply(this);
+    }
+
+    /// <summary>A row to pick a colour of one's own ("#RRGGBB", empty = the theme's): live while picking, then remembered.</summary>
+    protected void ColourRow(string label, Func<string> get, Action<string> set, Color theme, Action live, Action changed)
+    {
+        FlowLayoutPanel line = new() { WrapContents = false };
+        MenuButton pick = Secondary("Pick...", () =>
+        {
+            string before = get();
+            Color start = before.Length > 0 ? ColorTranslator.FromHtml(before) : theme;
+            Color? chosen = LiveColorPicker.Pick(this, label, start, c => { set(ColorTranslator.ToHtml(c)); live(); });
+            set(chosen is Color c ? ColorTranslator.ToHtml(c) : before);
+            changed();
+        });
+        MenuButton reset = Secondary("Theme's", () => { set(""); changed(); });
+        line.Controls.Add(pick);
+        line.Controls.Add(reset);
+        Rows.Row(label, line, 40);
+    }
+
     /// <summary>Puts a control (usually Rows.Table) at the top of the window, above the footer.</summary>
     protected void Place(Control content)
     {

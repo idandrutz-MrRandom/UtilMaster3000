@@ -46,6 +46,108 @@ internal sealed class VideoPlayerForm : Form
 
     private static VideoPlayerForm? current;
 
+    // For the desktop bar: what UtilTube's player is doing, and its buttons from outside.
+    private static VideoPlayerForm? Playable => current is { IsDisposed: false, imageMode: false } p && p.index >= 0 && p.index < p.playlist.Count ? p : null;
+
+    public static bool CurrentIsPlaying => Playable?.playing == true;
+
+    public static string? CurrentTitle => Playable?.playlist[Playable.index].Title;
+
+    public static string? PlayingId => Playable?.playlist[Playable.index].Id;
+
+    /// <summary>Where the playing video is, and how long it is, in seconds (0, 0 when nothing).</summary>
+    public static (double At, double Length) CurrentTime => Playable is VideoPlayerForm p ? (p.Pos, p.duration) : (0, 0);
+
+    /// <summary>The player's own volume (0 - 1) and mute, or null when nothing plays here.</summary>
+    public static (double Level, bool Muted)? CurrentVolume => Playable is VideoPlayerForm p ? (p.media.Volume, p.muted) : null;
+
+    public static void ChangeVolume(double by)
+    {
+        if (Playable is VideoPlayerForm p)
+            p.SetVolume(p.media.Volume + by);
+    }
+
+    public static void MuteCurrent() => Playable?.ToggleMute();
+
+    public static void SeekBy(double seconds)
+    {
+        if (Playable is VideoPlayerForm p && p.duration > 1)
+            p.ApplySeek(Math.Clamp((p.Pos + seconds) / p.duration, 0, 1));
+    }
+
+    /// <summary>Brings the player's window to the front. False when there is none.</summary>
+    public static bool BringForward()
+    {
+        if (current is not { IsDisposed: false } p)
+            return false;
+
+        if (p.WindowState == FormWindowState.Minimized)
+            p.WindowState = FormWindowState.Normal;
+
+        p.Show();
+        p.Activate();
+
+        return true;
+    }
+
+    /// <summary>Set by the program: next past the end of what is lined up goes on to a recommended video; previous first
+    /// restarts a video that is further in than this many seconds (0: it always goes back one).</summary>
+    public static bool SkipToRecommended { get; set; } = true;
+
+    public static int RestartAfterSeconds { get; set; }
+
+    public static string? CurrentChannel => Playable?.playlist[Playable.index].Channel;
+
+    public static bool IsFullscreen => current is { IsDisposed: false, fullscreen: true };
+
+    /// <summary>0 = play / pause, -1 = back, 1 = on to the next video. False when the player is not open.</summary>
+    public static bool Command(int what)
+    {
+        if (Playable is not VideoPlayerForm player)
+            return false;
+
+        if (what == 0)
+            player.TogglePlay();
+        else
+            player.SkipVideo(what);
+
+        return true;
+    }
+
+    // The player's own buttons, N / P, the media keys, the desktop bar and the media card all skip through here.
+    private void SkipVideo(int way)
+    {
+        if (imageMode)
+        {
+            Open(index + way);
+            return;
+        }
+
+        if (way < 0)
+        {
+            if (index > 0 && !(RestartAfterSeconds > 0 && Pos > RestartAfterSeconds))
+            {
+                Open(index - 1);
+            }
+            else if (duration > 1)
+            {
+                ApplySeek(0);
+                Say("From the start");
+            }
+
+            return;
+        }
+
+        if (index + 1 < playlist.Count)
+            Open(index + 1);
+        else if (repeat == RepeatMode.Playlist && playlist.Count > 1)
+            Open(0);
+        else if (SkipToRecommended && (EndScreenVisible && endChoices.Count > 0 ? endChoices[0] : BuildChoices(1).FirstOrDefault()) is TubeVideo pick)
+            PlayChoice(pick);
+        else
+            Say(SkipToRecommended ? "Nothing to skip to yet" : "That was the last one");
+    }
+
     private readonly List<TubeVideo> playlist;
     private int index;
 
@@ -870,8 +972,8 @@ internal sealed class VideoPlayerForm : Form
         volumeBar.Value = lastVolume;
         bar.Controls.Add(volumeBar);
 
-        prev.Click += (_, _) => Open(index - 1);
-        next.Click += (_, _) => Open(index + 1);
+        prev.Click += (_, _) => SkipVideo(-1);
+        next.Click += (_, _) => SkipVideo(1);
         play.Click += (_, _) => TogglePlay();
         fullButton.Click += (_, _) => ToggleFullscreen();
         muteButton.Click += (_, _) => ToggleMute();
@@ -2373,8 +2475,8 @@ internal sealed class VideoPlayerForm : Form
     private void UpdateButtons()
     {
         play.Text = playing ? "" : "";
-        prev.Enabled = index > 0;
-        next.Enabled = index + 1 < playlist.Count;
+        prev.Enabled = !imageMode || index > 0;
+        next.Enabled = index + 1 < playlist.Count || (!imageMode && (SkipToRecommended || (repeat == RepeatMode.Playlist && playlist.Count > 1)));
         muteButton.Text = muted || media.Volume <= 0.001 ? "" : "";
 
         repeatButton.Text = repeat == RepeatMode.One ? "" : "";
@@ -3826,8 +3928,8 @@ internal sealed class VideoPlayerForm : Form
                 return true;
 
             case Keys.T: ToggleTopMost(); return true;
-            case Keys.N: Open(index + 1); return true;
-            case Keys.P: Open(index - 1); return true;
+            case Keys.N: SkipVideo(1); return true;
+            case Keys.P: SkipVideo(-1); return true;
             case Keys.F1: ShowHelp(); return true;
 
             case Keys.Escape:

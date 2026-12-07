@@ -126,7 +126,6 @@ internal sealed partial class VideoEditorForm
         if (!playing)
             return;
 
-        MarkPictureStale();   // the playhead and the time move
 
         double position = playFrom + playClock.Elapsed.TotalSeconds;
 

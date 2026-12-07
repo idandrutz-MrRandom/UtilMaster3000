@@ -241,6 +241,7 @@ public sealed partial class MainForm
                         "Hides this menu, waits 3 seconds while you put the mouse on the spot, then remembers it."));
 
         list.Add(Act("", $"Start / stop key: {key}", () => BeginShortcutBinding("autoclick")));
+        list.Add(AutoKeysRow());
 
         list.Add(Act("", "Reset the autoclicker settings", () =>
         {

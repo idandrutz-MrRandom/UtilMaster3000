@@ -83,6 +83,13 @@ internal static class Native
     public static extern void keybd_event(
         byte vk, byte scan, uint flags, UIntPtr extra);
 
+    /// <summary>Presses and lets go of a media or volume key (whatever is playing listens to it).</summary>
+    public static void TapKey(byte vk)
+    {
+        keybd_event(vk, 0, 1 /* extended */, UIntPtr.Zero);
+        keybd_event(vk, 0, 1 | 2 /* up */, UIntPtr.Zero);
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode)]
     public static extern IntPtr SendMessageTimeout(
         IntPtr window, uint message, UIntPtr wParam, string? lParam,
@@ -1537,46 +1544,8 @@ internal static class MemoryTrimmer
 
 internal static class WindowStyle
 {
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(
-        IntPtr window, int attribute, ref int value, int size);
-
-    private static int ColorRef(Color c) => c.R | (c.G << 8) | (c.B << 16);
-
-    /// <summary>
-    /// The title bar in the given colours (the menu's when none are given). UtilTube's windows pass its own look,
-    /// which can differ from the menu's.
-    /// </summary>
-    public static void ApplyTitleBar(Form form, Color? background = null, Color? text = null)
-    {
-        try
-        {
-            Color back = background ?? Theme.Background;
-            Color ink = text ?? Theme.Strong;
-
-            bool dark = (0.299 * back.R +
-                         0.587 * back.G +
-                         0.114 * back.B) < 128;
-
-            int mode = dark ? 1 : 0;
-
-            // Dark / light caption buttons (Windows 10 and 11).
-            DwmSetWindowAttribute(form.Handle, 20, ref mode, 4);
-            DwmSetWindowAttribute(form.Handle, 19, ref mode, 4);
-
-            // Windows 11: caption and border in the app's own colours.
-            int caption = ColorRef(back);
-            int textColour = ColorRef(ink);
-
-            DwmSetWindowAttribute(form.Handle, 35, ref caption, 4);
-            DwmSetWindowAttribute(form.Handle, 34, ref caption, 4);
-            DwmSetWindowAttribute(form.Handle, 36, ref textColour, 4);
-        }
-        catch
-        {
-            // Older Windows: keep the default title bar.
-        }
-    }
+    /// <summary>The title bar like every other window's (see UI/WindowLook.cs); UtilTube's windows pass its own colours.</summary>
+    public static void ApplyTitleBar(Form form, Color? background = null, Color? text = null) => WindowLook.Apply(form, background, text);
 }
 
 // ======================================================

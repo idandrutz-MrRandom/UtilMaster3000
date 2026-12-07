@@ -137,22 +137,26 @@ public sealed partial class MainForm
             IsEnabled = id => id == "clipboard"
                 ? settings.ClipboardWinV
                 : id == "autoclick"
-                    ? settings.AcHotkeyOn
+                    ? settings.AcHotkeyOn && AutoClickKeyActs
                     : id.StartsWith("macro-")
-                        ? settings.MacroHotkeysOn
-                        : id.StartsWith("code-") || id.StartsWith("sticky-") || id == "dictate"
+                        ? settings.MacroHotkeysOn && MacroKeysAct
+                        : id.StartsWith("rec-")
+                            ? settings.PrintScreenKeys || IsRecording     // (a running recording can always be stopped by its key)
+                            : id.StartsWith("code-") || id.StartsWith("sticky-") || id == "dictate" || id == "appgrid" || id == "typing-mode" || id == "bar-toggle" || id == "cursor-fx" || id == "rec-mic"
                             ? true
                             : settings.PrintScreenKeys
         };
 
         ApplyShortcuts();
 
+        SetUpMediaKeys();
+
         // Called from inside the keyboard hook: just hand over to the UI thread.
         printScreen.Triggered += id =>
         {
             try
             {
-                BeginInvoke(new Action(() => OnShortcut(id)));
+                BeginInvoke(new Action(() => FromKey(id)));
             }
             catch (InvalidOperationException)
             {
@@ -224,6 +228,26 @@ public sealed partial class MainForm
 
             case "sticky-show":
                 ToggleStickyNotes();
+                break;
+
+            case "bar-toggle":
+                ToggleDockBar();
+                break;
+
+            case "cursor-fx":
+                ToggleCursorEffects();
+                break;
+
+            case "rec-mic":
+                ToggleRecordingMic();
+                break;
+
+            case "typing-mode":
+                NextTypingMode();
+                break;
+
+            case "appgrid":
+                ToggleAppGrid();
                 break;
 
             case "dictate":
@@ -432,7 +456,7 @@ public sealed partial class MainForm
         Add("Open the launcher", FormatHotkey(launcherKey),
             () => BeginHotkeyBinding(launcherKey));
 
-        Add("Letter conversion En -> Ru on / off", FormatHotkey(toggleKey),
+        Add($"{TypingName} on / off", FormatHotkey(toggleKey),
             () => BeginHotkeyBinding(toggleKey));
 
         foreach (ShortcutCatalog.Info info in ShortcutCatalog.All)
@@ -594,6 +618,9 @@ public sealed partial class MainForm
                 RefreshPage();
             }));
 
+        list.Add(MicDeviceRow());
+        list.Add(Act("\uE713", "Microphone and recording sound...", OpenRecordSound));
+
         list.Add(Act("\uE8C8",
             $"Finished recordings go to the clipboard: {OnOff(settings.RecordToClipboard)}", () =>
             {
@@ -603,9 +630,9 @@ public sealed partial class MainForm
             }));
 
         list.Add(Act("",
-            $"Menu opens while recording: {OnOff(settings.MenuWhileRecording)}", () =>
+            $"Menu shortcut stops a recording: {OnOff(settings.MenuKeyStopsRecording)}", () =>
             {
-                settings.MenuWhileRecording = !settings.MenuWhileRecording;
+                settings.MenuKeyStopsRecording = !settings.MenuKeyStopsRecording;
                 SaveSettings();
                 RefreshPage();
             }));
@@ -732,7 +759,7 @@ public sealed partial class MainForm
         if (delay > 0)
             Toast($"Capturing in {delay} s...", OnColor);
 
-        After(HideLauncherForCapture(settings.ScreenshotKeepMenu) + delay * 1000, () =>
+        void Take()
         {
             try
             {
@@ -742,7 +769,32 @@ public sealed partial class MainForm
             {
                 captureBusy = false;
             }
-        });
+        }
+
+        // A shortcut with nothing of ours to get out of the way: at that very moment, so it is the frame you saw.
+        if (delay == 0 && byKey && !Visible)
+        {
+            Take();
+            return;
+        }
+
+        After(HideLauncherForCapture(settings.ScreenshotKeepMenu) + delay * 1000, Take);
+    }
+
+    private bool byKey;      // what is running was asked for with the keyboard just now
+
+    private void FromKey(string id)
+    {
+        byKey = true;
+
+        try
+        {
+            OnShortcut(id);
+        }
+        finally
+        {
+            byKey = false;
+        }
     }
 
     // Shows the frozen screen and lets the user drag an area.
@@ -769,15 +821,29 @@ public sealed partial class MainForm
     {
         RunCapture(() =>
         {
-            Rectangle? area = SelectScreenArea(
+            // The screen is taken now and the area is cut from that very picture: a video keeps playing behind the
+            // selection, and taking the screen again afterwards gave a later frame than the one chosen.
+            using Bitmap shot = SystemTools.CaptureScreen();
+
+            Rectangle? area = RegionSelector.Select(shot, SystemInformation.VirtualScreen,
                 "Drag to choose the area to capture  -  Esc to cancel");
 
             if (area == null)
                 return;
 
-            using Bitmap cropped = SystemTools.CaptureRegion(area.Value);
-            FinishScreenshot(cropped);
+            using Bitmap? cropped = CutOut(shot, area.Value);
+
+            if (cropped != null)
+                FinishScreenshot(cropped);
         });
+    }
+
+    // A part of a picture (null when nothing of the area is on it).
+    private static Bitmap? CutOut(Bitmap picture, Rectangle area)
+    {
+        Rectangle part = Rectangle.Intersect(area, new Rectangle(Point.Empty, picture.Size));
+
+        return part.Width < 1 || part.Height < 1 ? null : picture.Clone(part, picture.PixelFormat);
     }
 
     // A picture of the menu itself, as it is on screen now (open it, then use this row or the other capture ways
@@ -1011,7 +1077,15 @@ public sealed partial class MainForm
                     Cursor: settings.RecordingCursor,
                     Encoder: settings.RecordingEncoder,
                     AudioKbps: settings.RecordingAudioKbps,
-                    Sound: settings.RecordSound));
+                    Sound: settings.RecordSound,
+                    Mic: settings.RecordMic,
+                    MicDevice: settings.RecordMicDevice,
+                    PcVolume: settings.RecordPcVolume,
+                    MicVolume: settings.RecordMicVolume,
+                    CleanVoice: settings.RecordCleanVoice));
+
+            if (settings.RecordMic && !mp4Recorder.MicOn)
+                Toast("Windows did not give the microphone: recording without it", OffColor);
         }
         else
         {
@@ -1081,11 +1155,11 @@ public sealed partial class MainForm
 
     private void ShowRecordingToast()
     {
-        string stopKey = settings.PrintScreenKeys
-            ? (ShortcutCatalog.Get(settings, ShortcutCatalog.All.First(i => i.Id == "rec-area")).Key != 0
-                ? KeyLabel("rec-area")
-                : KeyLabel("rec-full"))
-            : FormatHotkey(launcherKey);
+        string stopKey = ShortcutCatalog.Get(settings, ShortcutCatalog.All.First(i => i.Id == "rec-area")).Key != 0
+            ? KeyLabel("rec-area")
+            : ShortcutCatalog.Get(settings, ShortcutCatalog.All.First(i => i.Id == "rec-full")).Key != 0
+                ? KeyLabel("rec-full")
+                : "the tray icon";
 
         string size = "";
 

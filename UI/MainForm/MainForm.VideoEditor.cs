@@ -52,11 +52,8 @@ public sealed partial class MainForm
         videoEditor = new VideoEditorForm(ffmpeg, settings, SaveSettings, file);
         videoEditor.FormClosed += (_, _) => videoEditor = null;
 
-        // As a window it fades in once it is built and painted (see OpenAnimation); the fullscreen modes size themselves to the screen first.
-        if (settings.EditorMode == 0)
-            OpenAnimation.Show(videoEditor);
-        else
-            videoEditor.Show();
+        videoEditor.Show();                 // Windows scales it up
+        videoEditor.Refresh();              // painted at once: the animation shows the window, not an empty frame
 
         videoEditor.Activate();
     }

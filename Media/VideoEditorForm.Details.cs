@@ -62,7 +62,6 @@ internal sealed partial class VideoEditorForm
         if (IsDisposed || detailsHeld)
             return;
 
-        MarkPictureStale();
 
         EditItem? item = view.Selected != null && project.LaneOf(view.Selected) >= 0 ? view.Selected : null;
         string[] tabs = TabsFor(item);

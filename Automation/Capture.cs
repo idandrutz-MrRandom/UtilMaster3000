@@ -533,13 +533,9 @@ internal sealed class FfmpegRecorder
     private static bool searched;
 
     private readonly Process process;
-    private SystemAudioRecorder? audio;
-    private string? audioFile;
+    private AudioTrackRecorder? pc, mic;
 
     public string Path { get; }
-
-    /// <summary>True when the PC's sound is being recorded too.</summary>
-    public bool HasSound => audio is { Working: true };
 
     private FfmpegRecorder(Process process, string path)
     {
@@ -608,7 +604,8 @@ internal sealed class FfmpegRecorder
     /// <summary>The choices for one video recording.</summary>
     public sealed record Options(
         int Fps = 30, int Crf = 18, string Preset = "veryfast", int ScalePercent = 100,
-        bool Cursor = true, int Encoder = 0, int AudioKbps = 192, bool Sound = true);
+        bool Cursor = true, int Encoder = 0, int AudioKbps = 192, bool Sound = true,
+        bool Mic = false, string MicDevice = "", int PcVolume = 100, int MicVolume = 100, bool CleanVoice = true);
 
     private int audioKbps = 192;
 
@@ -707,7 +704,11 @@ internal sealed class FfmpegRecorder
         ChildJob.Add(process);
 
         // Keep the tail of ffmpeg's log: it explains any failure.
-        FfmpegRecorder recorder = new(process, path) { audioKbps = Math.Clamp(o.AudioKbps, 64, 512) };
+        FfmpegRecorder recorder = new(process, path)
+        {
+            audioKbps = Math.Clamp(o.AudioKbps, 64, 512),
+            MicDevice = o.MicDevice, PcVolume = o.PcVolume, MicVolume = o.MicVolume, CleanVoice = o.CleanVoice
+        };
 
         process.ErrorDataReceived += (_, e) =>
         {
@@ -717,42 +718,72 @@ internal sealed class FfmpegRecorder
 
         process.BeginErrorReadLine();
 
-        if (o.Sound)
-            recorder.StartSound();
+        recorder.StartSound(o.Sound, o.Mic);
 
         return recorder;
     }
 
-    // The PC's sound goes to a WAV next to the video; it is joined into the
-    // video when the recording stops.
-    private void StartSound()
+    // Each sound goes to a WAV of its own next to the video; they are mixed into it when the recording stops. Either can be
+    // switched on or off while recording (a track that starts late has silence before it).
+    private readonly System.Diagnostics.Stopwatch soundClock = new();
+
+    public int PcVolume { get; set; } = 100;
+    public int MicVolume { get; set; } = 100;
+    public bool CleanVoice { get; set; } = true;
+    public string MicDevice { get; set; } = "";
+
+    public bool PcOn => pc is { Muted: false };
+    public bool MicOn => mic is { Muted: false };
+
+    /// <summary>How loud the microphone is right now, 0 - 1.</summary>
+    public float MicLevel => MicOn ? mic!.Level : 0;
+
+    private void StartSound(bool computer, bool voice)
     {
-        try
-        {
-            audioFile = System.IO.Path.ChangeExtension(Path, ".sound.wav");
+        // Begin with the picture: wait for the first video data.
+        for (int i = 0; i < 60 && !File.Exists(Path) && !process.HasExited; i++)
+            System.Threading.Thread.Sleep(50);
 
-            SystemAudioRecorder recorder = new(audioFile);
+        soundClock.Start();
 
-            // Begin with the picture: wait for the first video data.
-            for (int i = 0; i < 60 && !File.Exists(Path) && !process.HasExited; i++)
-                System.Threading.Thread.Sleep(50);
+        if (computer)
+            SetPc(true);
 
-            if (recorder.Start())
-            {
-                audio = recorder;
-            }
-            else
-            {
-                recorder.Dispose();
-                TryDelete(audioFile);
-                audioFile = null;
-            }
-        }
-        catch
-        {
-            audio = null;
-        }
+        if (voice)
+            SetMic(true);
     }
+
+    /// <summary>The computer's sound in the recording or not (the speakers are not touched). False: it could not be taken.</summary>
+    public bool SetPc(bool on) => Switch(ref pc, on, microphone: false);
+
+    /// <summary>The microphone in the recording or not. False: Windows did not give it.</summary>
+    public bool SetMic(bool on) => Switch(ref mic, on, microphone: true);
+
+    private bool Switch(ref AudioTrackRecorder? track, bool on, bool microphone)
+    {
+        if (track != null)
+        {
+            track.Muted = !on;
+            return true;
+        }
+
+        if (!on)
+            return true;
+
+        AudioTrackRecorder made = new(TrackFile(microphone), microphone, MicDevice, soundClock.Elapsed.TotalSeconds);
+
+        if (!made.Start())
+        {
+            made.Dispose();
+            TryDelete(TrackFile(microphone));
+            return false;
+        }
+
+        track = made;
+        return true;
+    }
+
+    private string TrackFile(bool microphone) => System.IO.Path.ChangeExtension(Path, microphone ? ".voice.wav" : ".sound.wav");
 
     private static void TryDelete(string? file)
     {
@@ -767,10 +798,34 @@ internal sealed class FfmpegRecorder
         }
     }
 
+    // How ffmpeg mixes the tracks: each at its volume (the voice cleaned of rumble and hiss when wanted), then added without
+    // making either quieter, with a limiter so the sum does not crackle.
+    internal static string MixFilter(IReadOnlyList<bool> microphones, int pcVolume, int micVolume, bool cleanVoice)
+    {
+        var filter = new System.Text.StringBuilder();
+
+        for (int i = 0; i < microphones.Count; i++)
+        {
+            int volume = Math.Clamp(microphones[i] ? micVolume : pcVolume, 0, 400);
+            string clean = microphones[i] && cleanVoice ? "highpass=f=80,afftdn=nf=-25," : "";
+            filter.Append(System.Globalization.CultureInfo.InvariantCulture, $"[{i + 1}:a]{clean}volume={volume / 100.0:0.00}[a{i}];");
+        }
+
+        for (int i = 0; i < microphones.Count; i++)
+            filter.Append($"[a{i}]");
+
+        if (microphones.Count > 1)
+            filter.Append($"amix=inputs={microphones.Count}:duration=longest:normalize=0,");
+
+        return filter.Append("alimiter=limit=0.97:level=false[a]").ToString();
+    }
+
     // Joins picture and sound (the picture is copied, not re-encoded).
     private void MergeSound()
     {
-        if (audioFile == null || !File.Exists(audioFile) || !File.Exists(Path))
+        List<bool> tracks = new[] { false, true }.Where(m => File.Exists(TrackFile(m))).ToList();
+
+        if (tracks.Count == 0 || !File.Exists(Path))
             return;
 
         string? ffmpeg = FindFfmpeg();
@@ -783,8 +838,9 @@ internal sealed class FfmpegRecorder
         try
         {
             ProcessStartInfo info = new(ffmpeg,
-                $"-y -hide_banner -i \"{Path}\" -i \"{audioFile}\" " +
-                $"-map 0:v:0 -map 1:a:0 -c:v copy -c:a aac -ac 2 -ar 48000 -b:a {audioKbps}k -shortest " +
+                $"-y -hide_banner -i \"{Path}\" " + string.Concat(tracks.Select(m => $"-i \"{TrackFile(m)}\" ")) +
+                $"-filter_complex \"{MixFilter(tracks, PcVolume, MicVolume, CleanVoice)}\" " +
+                $"-map 0:v:0 -map \"[a]\" -c:v copy -c:a aac -ac 2 -ar 48000 -b:a {audioKbps}k -shortest " +
                 $"-movflags +faststart \"{merged}\"")
             {
                 RedirectStandardError = true,
@@ -831,7 +887,8 @@ internal sealed class FfmpegRecorder
                 process.StandardInput.Flush();
 
                 // The sound ends together with the picture.
-                audio?.Stop();
+                pc?.Stop();
+                mic?.Stop();
 
                 if (!process.WaitForExit(6000))
                     process.Kill();
@@ -846,13 +903,14 @@ internal sealed class FfmpegRecorder
             process.Dispose();
         }
 
-        if (audio != null)
+        if (pc != null || mic != null)
         {
-            audio.Stop();
+            pc?.Stop();
+            mic?.Stop();
             MergeSound();
+            TryDelete(TrackFile(false));
+            TryDelete(TrackFile(true));
         }
-
-        TryDelete(audioFile);
 
         return Path;
     }

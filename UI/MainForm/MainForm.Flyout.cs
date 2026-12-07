@@ -232,39 +232,47 @@ public sealed partial class MainForm
             return path;
         }
 
-        // The window itself has the same rounded corners.
-        private void UpdateShape()
+        // The window itself has the same rounded corners (square corners need no shape at all).
+        private void UpdateShape(int width, int height)
         {
-            if (Width < 2 || Height < 2)
+            if (width < 2 || height < 2)
                 return;
 
-            using System.Drawing.Drawing2D.GraphicsPath path = FramePath(
-                new RectangleF(0, 0, Width, Height),
-                Math.Min(Theme.CornerRadius, Math.Min(Width, Height) / 2f));
-
             Region? old = Region;
-            Region = new Region(path);
+
+            if (Theme.CornerRadius <= 0)
+            {
+                if (old == null)
+                    return;
+
+                Region = null;
+            }
+            else
+            {
+                using System.Drawing.Drawing2D.GraphicsPath path = FramePath(
+                    new RectangleF(0, 0, width, height),
+                    Math.Min(Theme.CornerRadius, Math.Min(width, height) / 2f));
+
+                Region = new Region(path);
+            }
+
             old?.Dispose();
         }
 
         // Where the drawer's contents sit while the window is `width` wide.
         private void PlaceContent(int width)
         {
-            Width = Math.Max(1, width);
-            UpdateShape();
+            width = Math.Max(1, width);
 
-            if (onRight)
-            {
-                Left = edge;
-                content.Left = Width - fullWidth;       // slides in from behind the launcher
-            }
-            else
-            {
-                Left = edge - Width;
-                content.Left = 0;
-            }
+            // The shape first, then size and place in one move (sizing and then moving showed the drawer over the
+            // launcher for a frame, and a shape set afterwards let what is behind show through the new strip).
+            UpdateShape(width, Height);
+            SetBounds(onRight ? edge : edge - width, Top, width, Height);
 
-            content.Top = 0;
+            content.Location = new Point(onRight ? width - fullWidth : 0, 0);   // slides in from behind the launcher
+
+            if (Visible && IsHandleCreated)
+                RedrawWindow(Handle, IntPtr.Zero, IntPtr.Zero, 0x0080 | 0x0100);   // what the resize uncovered is painted now
         }
 
         public void SlideOut()
@@ -292,7 +300,7 @@ public sealed partial class MainForm
             double dt = Math.Max(1, now - last) / 1000.0;
             last = now;
 
-            progress = Math.Clamp(progress + direction * dt / (direction > 0 ? 0.17 : 0.12), 0, 1);
+            progress = Math.Clamp(progress + direction * dt / (direction > 0 ? 0.12 : 0.09), 0, 1);
 
             double eased = direction > 0
                 ? 1 - Math.Pow(1 - progress, 3)

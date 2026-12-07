@@ -1004,11 +1004,13 @@ internal static class YtDlp
             "--concurrent-fragments", "2",
             "-f", BuildFormat(maxHeight),
             "--merge-output-format", "mp4",
-            "--windows-filenames", "--trim-filenames", "120",
-            "-o", Path.Combine(folder, "%(title)s [%(id)s].%(ext)s"),
+            // A stream that is live right now never ends: it was recorded for gigabytes until something stopped it.
+            "--match-filters", "!is_live",
             "--progress-template",
             "download:UT|%(progress._percent_str)s|%(progress._speed_str)s|%(progress._eta_str)s"
         };
+
+        args.AddRange(OutputName(folder));
 
         string? ffmpeg = FfmpegRecorder.FindFfmpeg();
 
@@ -1034,10 +1036,14 @@ internal static class YtDlp
         int streams = 1;
         int stream = 0;
         double previous = 0;
+        bool live = false;
 
         ProcResult r = await RunAsync(args, ct, line =>
         {
             line = Ansi.Replace(line, "").Trim();
+
+            if (line.Contains("does not pass filter", StringComparison.Ordinal))
+                live = true;
 
             // "[download] Destination: ...\id.f140.m4a" = a separate DASH stream.
             if (line.StartsWith("[download] Destination:") &&
@@ -1074,6 +1080,9 @@ internal static class YtDlp
 
         string? file = FindOutput(folder, videoId);
 
+        if (live && file == null)
+            throw new InvalidOperationException("It is live right now: it can be saved once it has ended.");
+
         if (r.ExitCode != 0 || file == null)
         {
             throw new InvalidOperationException(
@@ -1081,6 +1090,18 @@ internal static class YtDlp
         }
 
         return file;
+    }
+
+    /// <summary>
+    /// The yt-dlp arguments that name a saved file "Title [id].ext" in the folder. Only the title is shortened, to what the
+    /// folder's own length leaves: the id must survive, it is how the file is found again and later deleted. (yt-dlp's
+    /// --trim-filenames cut the whole path and took the id with it, so finished downloads counted as failed.)
+    /// </summary>
+    public static IEnumerable<string> OutputName(string folder)
+    {
+        int title = Math.Clamp(200 - Path.GetFullPath(folder).Length, 30, 90);
+
+        return new[] { "--windows-filenames", "-P", folder, "-o", $"%(title).{title}s [%(id)s].%(ext)s" };
     }
 
     /// <summary>The subtitle tracks a video offers (looked up through your account when signed in).</summary>

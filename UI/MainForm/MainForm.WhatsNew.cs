@@ -16,64 +16,54 @@ public sealed partial class MainForm
     // The tutorial of the current version (shown once after the update that brought it).
     private static readonly Lesson[] WhatsNewItems =
     {
-        new("Video editor: like CapCut",
-            "Tools > Video editor. Left: tabs for Media, Audio, Text (with auto captions), Stickers, Effects, Transitions and Filters, all from your own files or built in. " +
-            "Click a clip to put it on the timeline, select it, then click a filter / effect / transition. Right: details of what you selected (speed, volume, animation, colour...). " +
-            "Space plays, S splits, Delete removes, Ctrl+D duplicates, drag items to move them and drag their edges to trim. Export (top right) has presets for YouTube, Shorts, Discord and GIF. " +
-            "F11 = windowed fullscreen, F = fullscreen player, Esc = back. The Guide button (or F1) opens a short manual: the window, editing, every key, the panels and export. Everything in the editor scales in proportion to its window (bigger window, bigger interface).", "Editor"),
+        new("App menu",
+            "Ctrl + Alt + A (or Tools > App menu) opens a full-screen menu like a launcher's app screen, with the program's tools and your installed apps (tabs All, Apps, Tools, Favourites). Click an icon to open it, or just type to search; the wheel glides through the icons, and typing util lists all the program's tools; the cog sets how see-through the background is (what is behind keeps moving) and how it fades away; it stays ready so it appears at once. Typing searches like the small menu: sums, files, windows, settings. " +
+            "Right-click an icon to put it in the favourites bar, hide it, rename it or give it your own picture; drag icons to reorder them. " +
+            "The cog at the top right changes icon size, columns, where the favourites bar sits and what is behind the icons.", "Tools"),
 
-        new("Make the editor yours",
-            "Tools > Video editor > Style (top bar). Colours: pick your own for the window and the timeline, or leave 'menu' to follow the menu. Text and shape: font, text size, frame, corners, see-through window. " +
-            "Background: a picture, GIF or video behind the panels. Pictures: your own picture for a panel or a button's icon. Layout: put the timeline, tools and details on any edge or hide them; " +
-            "you can also hold Alt and drag a panel toward an edge: a message says what to do and the window rearranges live while you drag (Esc puts it back) and each change fades in smoothly. Save this look... keeps it in a file.", "Editor"),
+        new("Favourites and the main menu",
+            "In the app menu drag an icon onto the favourites bar to keep it there, and drag it off to remove it. Setup > Open the app menu instead of this menu makes the menu shortcut and tray icon open the app menu.", "Setup"),
 
-        new("Editor presets",
-            "Tools > Video editor > Style > Presets: click one of the menu's themes (Dracula, Nord, Ocean...) and the editor wears its colours at once. " +
-            "Fine-tune any colour in the Colours tab afterwards, or press Follow the menu to go back to the menu's own colours.", "Editor"),
+        new("Typing converter, in one place",
+            "Setup > Typing converter holds the mode (En -> Ru letters, weird text or off), on / off, its shortcuts, clipboard conversion and help. The tray, status line and pop-ups name the mode you picked.", "Typing"),
 
-        new("Trim a clip",
-            "Select a clip and press Trim... (or right-click it): pick where it starts and ends while the first and last picture show, and widen it again any time. " +
-            "Q cuts the clip's start to the playhead and W cuts its end. Undo (Ctrl+Z) brings a cut back.", "Editor"),
+        new("Desktop bar",
+            "Setup > Desktop bar or Ctrl + Alt + B: a bar on any edge of the screen with the app menu, your favourites, what is playing with its own volume, a timer, quick tools and the clock. " +
+            "Right-click it for the style editor: where it sits, its size and colours, auto-hide, and what is on it.", "Setup"),
 
-        new("Lighter on memory",
-            "The program now gives freed memory back to Windows by itself while you are away. In the video editor the player only opens when you press Play and lets go after 20 seconds of pause; " +
-            "big clips play from a small 480p copy made in the background (the picture when paused and the export use the original). While a video plays, its idle memory is given back every 15 seconds. Setup > Video editor has Smooth preview and Light video windows to turn these off.", "Editor"),
+        new("Media card",
+            "Click what is playing on the desktop bar, or press a media or volume key: a card with the picture, title, controls, time line and that player's volume. " +
+            "UtilTube skips with your keyboard's next and previous keys; drag the line under its title on the desktop bar to jump in the video. On volume keys it follows each press and goes a second after the last one. Setup > Media card changes everything about it.", "Setup"),
 
-        new("Volume mixer",
-            "Under the player: the clip's name, a Volume slider (0 - 200 %, the same as Volume in Adjust), Mute / Unmute, and a level meter in dB for the whole mix at the playhead. " +
-            "The meter reads the sound from the files, so it also shows the level while paused. Over 100 % only shows in an export; the preview plays at most 100 %.", "Editor"),
+        new("Downloads that did not finish",
+            "UtilTube no longer loses saved videos by cutting their id off the file name, and cancelled downloads clean up after themselves.", "Tools"),
 
-        new("Copy a YouTube playlist",
-            "UtilTube > Playlists > From YouTube: open one of your playlists (or paste a link) and press Copy to my playlists to get your own copy, which you can add videos to with the + button. " +
-            "YouTube playlists themselves can not be added to from outside YouTube.", "UtilTube"),
+        new("Autoclicker and macro keys",
+            "Their keys now start things only while the Autoclicker or Macros page is open; the menu stays up while you click into another program. Escape closes it. A row on those pages switches this off.", "Tools"),
 
-        new("Louder and quieter parts",
-            "Select a clip > Audio > Louder part / Quieter part adds a part at the playhead. Set where it starts and ends and its volume (0 - 400 % of the clip's volume); it shows as an orange (louder) or blue (quieter) bar on the clip. " +
-            "Splitting a clip keeps the parts with their halves. The preview plays the loudest part at full and the rest lower; the export has the real levels.", "Editor"),
+        new("UtilMusic",
+            "Tools > UtilMusic: with it open, press Ctrl + A then Ctrl + C in Spotify and the playlist appears by itself. Songs are matched on YouTube and saved; flagged ones say why. Right-click a song to fix its match.", "Tools"),
 
-        new("Compress a video",
-            "Tools > Video editor > Compress (next to Export). Pick Normal (smaller file, same length), Medium (smaller and sped up, so shorter) or Extreme (tiny file, 480p, sped up a lot). " +
-            "'Faster by' can be changed, and the window shows the new length. With nothing loaded it asks for the video first. " +
-            "To keep a part sharp, select the clip > Adjust > Keep quality and pick the level and the stretch (green line): that part stays high quality, at the cost of a bigger file.", "Editor"),
+        new("Recording keeps going",
+            "Opening the menu while recording no longer stops it: use the recording shortcut, the tray icon or the Capture page.", "Capture"),
 
-        new("Code mode: tidy C# and Luau",
-            "Tools > Code mode. Ctrl + Alt + K turns on live help: pressing Enter adds the missing ';' (C#) or 'then' / 'do' (Luau). " +
-            "Ctrl + Alt + F formats the code you selected (everything when nothing is). Pick the language and indent on the page.", "Code"),
+        new("Caps Lock without capitals",
+            "Setup > Disable Caps Lock now stops only the capitals; the key still works as a button. The row below it has the old way, and the games it is left alone in.", "Setup"),
 
-        new("Sticky notes",
-            "Tools > Sticky notes, or Ctrl + Alt + N anywhere. Type in the note and drop files, videos or pictures on it as references. " +
-            "Click a reference to open it, drag it out to use it elsewhere. Double-click the title to fold it. Ctrl + Alt + Shift + N hides / shows all.", "Sticky"),
+        new("Cursor effects",
+            "Setup > Cursor effects: tick \"Show them\" for ripples where you click, add a halo or a trail, and pick your own mouse pointers (a drawn look or your own files). Right-click the row to switch the effects on or off.", "Setup"),
 
-        new("Dictation (demo)",
-            "Tools > Dictation. Ctrl + Alt + D starts listening to your microphone, press it again to stop. What you say is typed into the window in front. " +
-            "Say \"comma\", \"period\", \"new line\" for punctuation. Choose the language on the page.", "Dictation"),
+        new("Record your voice",
+            "While recording, the buttons by the banner turn the microphone and the computer's sound on or off. The Microphone row on the Capture page picks which mic; Microphone and recording sound below it has the volumes and how the banner fades.", "Capture"),
 
-        new("Disable Caps Lock",
-            "Setup > Disable Caps Lock. While it is on the Caps Lock key does nothing in any program, so you never type IN CAPITALS by accident. " +
-            "If Caps Lock is on when you turn it on, it is switched off once. It stays on after a restart; turn it off in the same row to get the key back.", "Setup"),
+        new("Screenshots keep the frame",
+            "The screen freezes the moment you press a screenshot shortcut, and the area you drag is cut from that very picture: a video frame stays the one you saw.", "Capture"),
+
+        new("Administrator without asking",
+            "Setup > Administrator, don't ask again: one Yes to Windows and the app starts as administrator from then on without asking. It lowers your protection a little, so read the row before turning it on.", "Setup"),
 
         new("Change the shortcuts",
-            "Setup > Shortcuts lists every shortcut, including the new ones. Click a row and press the keys you want.", "Shortcuts")
+            "Setup > Shortcuts lists every shortcut, including the new one for the app menu. Click a row and press the keys you want.", "Shortcuts")
     };
 
     // After an update: show the tutorial once. (A first install has the set-up guide instead.)

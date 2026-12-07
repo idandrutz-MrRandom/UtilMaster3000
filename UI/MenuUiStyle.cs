@@ -26,5 +26,7 @@ internal sealed class MenuUiStyle : IUiStyle
 
     public Font Font(float size = 9f, FontStyle style = FontStyle.Regular) => MenuSkin.Font(size, style);
 
+    public Font Icons(float size = 10f) => MenuSkin.Icons(size);
+
     public void Clear(Graphics g, Control control, Color fallback) => MenuSkin.Clear(g, control, fallback);
 }

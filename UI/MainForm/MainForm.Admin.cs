@@ -23,14 +23,85 @@ public sealed partial class MainForm
                         "Windows hides keys pressed in administrator windows (Task Manager and the like) from normal programs, " +
                         "so shortcuts such as Print Screen do nothing while one of them is in front. Turn this on and the app " +
                         "starts with administrator rights, so they work there too." + NL +
-                        "Windows asks \"Yes / No\" every time the app starts (also at login if Start with Windows is on). " +
+                        (settings.AdminWithoutAsking
+                            ? "Windows asked once; later starts do not ask (the row below). "
+                            : "Windows asks \"Yes / No\" every time the app starts (also at login if Start with Windows is on). ") +
                         "Turning it off applies the next time the app starts." + NL + now);
+    }
+
+    private MenuEntry AdminSilentRow()
+    {
+        string state = OnOff(settings.AdminWithoutAsking);
+
+        return new MenuEntry(0, "\uE72E", $"Administrator, don't ask again: {state}",
+            run: ToggleAdminWithoutAsking,
+            expandText: $"Administrator, don't ask again: {state}" + NL +
+                        "Say Yes to Windows once and the app starts as administrator from then on without asking. It keeps a copy of itself " +
+                        "in Program Files and a Windows scheduled task that starts it; a newer version asks once more." + NL +
+                        "This lowers your protection: other programs can start it as administrator too, and what it runs from your own " +
+                        "folders (downloaded tools, your modules) then has those rights without a question. Turning it off removes the task.");
+    }
+
+    private void ToggleAdminWithoutAsking()
+    {
+        if (settings.AdminWithoutAsking)
+        {
+            if (!AdminTask.Remove(ask: !Elevation.IsElevated) && AdminTask.Exists())
+            {
+                Toast("Not changed: the permission was not given", OffColor);
+                return;
+            }
+
+            settings.AdminWithoutAsking = false;
+            SaveSettings();
+            RefreshPage();
+            Toast("Windows will ask again from the next start", OnColor);
+            return;
+        }
+
+        bool wasAdmin = settings.RunAsAdmin;
+        settings.AdminWithoutAsking = settings.RunAsAdmin = true;
+
+        if (Elevation.IsElevated)
+        {
+            if (!AdminTask.Install(AppContext.BaseDirectory, Environment.ProcessPath ?? ""))
+            {
+                settings.AdminWithoutAsking = false;
+                settings.RunAsAdmin = wasAdmin;
+                Toast("Windows did not accept the scheduled task", OffColor);
+            }
+            else
+                Toast("Done: it will not ask again", OnColor);
+
+            SaveSettings();
+            RefreshPage();
+            return;
+        }
+
+        // The administrator copy makes the task as it starts (it reads these settings).
+        SaveSettings();
+        Toast("Windows will ask for permission, this once...", OnColor);
+
+        if (!Elevation.Relaunch(new[] { "--wait-for", Environment.ProcessId.ToString() }))
+        {
+            settings.AdminWithoutAsking = false;
+            settings.RunAsAdmin = wasAdmin;
+            SaveSettings();
+            RefreshPage();
+            Toast("Not changed: the permission was not given", OffColor);
+            return;
+        }
+
+        ExitApplication();
     }
 
     private void ToggleRunAsAdmin()
     {
         if (settings.RunAsAdmin)
         {
+            if (settings.AdminWithoutAsking && AdminTask.Remove(ask: !Elevation.IsElevated))
+                settings.AdminWithoutAsking = false;
+
             settings.RunAsAdmin = false;
             SaveSettings();
             RefreshPage();
