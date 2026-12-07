@@ -51,7 +51,7 @@ public sealed partial class MainForm
             "Setup > Disable Caps Lock now stops only the capitals; the key still works as a button. The row below it has the old way, and the games it is left alone in.", "Setup"),
 
         new("Cursor effects",
-            "Setup > Cursor effects: tick \"Show them\" for ripples where you click, add a halo or a trail, and pick your own mouse pointers (a drawn look or your own files). Right-click the row to switch the effects on or off.", "Setup"),
+            "Setup > Cursor effects: tick \"Show them\" for ripples where you click, add a halo or a trail, and pick your own mouse pointers (a drawn look or your own picture). A picture of yours can also be the click effect. Right-click the row to switch the effects on or off.", "Setup"),
 
         new("Record your voice",
             "While recording, the buttons by the banner turn the microphone and the computer's sound on or off. The Microphone row on the Capture page picks which mic; Microphone and recording sound below it has the volumes and how the banner fades.", "Capture"),

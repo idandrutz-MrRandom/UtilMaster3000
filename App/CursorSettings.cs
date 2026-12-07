@@ -28,6 +28,12 @@ public sealed class CursorSettings
     public int Thickness { get; set; } = 3;
     public int Opacity { get; set; } = 90;
 
+    // The "picture" shape: your own files (right and middle empty = the left's), and how they move.
+    public string LeftPicture { get; set; } = "";
+    public string RightPicture { get; set; } = "";
+    public string MiddlePicture { get; set; } = "";
+    public string PictureMotion { get; set; } = "grow";
+
     // ---- halo and trail ----
 
     /// <summary>off, always or pressed.</summary>

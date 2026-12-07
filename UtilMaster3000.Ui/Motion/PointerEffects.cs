@@ -19,6 +19,15 @@ public sealed record PointerLook
     public int Thickness { get; init; } = 3;
     public int Opacity { get; init; } = 90;       // percent
 
+    /// <summary>For the "picture" click: one per button (a button without one takes the left's). Only the effects draw them
+    /// once handed over; an animated GIF plays through once.</summary>
+    public Image? LeftPicture { get; init; }
+    public Image? RightPicture { get; init; }
+    public Image? MiddlePicture { get; init; }
+
+    /// <summary>How a picture moves: "grow", "spin", "float" (rises) or "still"; all fade out.</summary>
+    public string PictureMotion { get; init; } = "grow";
+
     /// <summary>A soft disc around the pointer: "off", "always" or "pressed" (while a button is down).</summary>
     public string Halo { get; init; } = "off";
     public Color HaloColour { get; init; }
@@ -40,7 +49,7 @@ public sealed record PointerLook
 [KitComponent("Motion", "Click ripples, a halo and a trail around the mouse pointer, in click-through windows on their own thread.")]
 public sealed class PointerEffects : IDisposable
 {
-    public static readonly string[] ClickStyles = { "ripple", "pulse", "burst", "sparks", "target" };
+    public static readonly string[] ClickStyles = { "ripple", "pulse", "burst", "sparks", "target", "picture" };
 
     private const int MostAtOnce = 14;      // an autoclicker must not pile up windows
 
@@ -50,6 +59,7 @@ public sealed class PointerEffects : IDisposable
         public Color Colour;
         public long Began;
         public int Seed;
+        public Image? Picture;
         public Surface Window = null!;
     }
 
@@ -171,6 +181,9 @@ public sealed class PointerEffects : IDisposable
 
         Color picked = button == 1 ? look.Right : button == 2 ? look.Middle : look.Left;
         Splash splash = new() { At = at, Colour = Or(picked), Began = clock.ElapsedMilliseconds, Seed = Environment.TickCount, Window = spare.Count > 0 ? spare.Pop() : new Surface() };
+
+        if (look.Click == "picture")
+            splash.Picture = (button == 1 ? look.RightPicture : button == 2 ? look.MiddlePicture : null) ?? look.LeftPicture;
 
         splashes.Add(splash);
         Draw_(splash, 0);
@@ -306,12 +319,50 @@ public sealed class PointerEffects : IDisposable
     {
         PointerLook now = look;
         int size = Math.Clamp(now.Size, 8, 200), thick = Math.Clamp(now.Thickness, 1, 20);
-        int reach = (int)(size * (now.Click == "sparks" ? 1.5 : 1.0)) + thick + 4, side = reach * 2;
+        double opacity = Math.Clamp(now.Opacity, 10, 100) / 100.0;
+        int reach = (int)(size * (splash.Picture != null ? 2.1 : now.Click == "sparks" ? 1.5 : 1.0)) + thick + 4, side = reach * 2;
 
         using (Graphics g = splash.Window.Begin(side, side))
-            Paint(g, now.Click, splash.Colour, reach, size, thick, Math.Clamp(now.Opacity, 10, 100) / 100.0, t, splash.Seed);
+        {
+            if (splash.Picture != null)
+                PaintPicture(g, splash.Picture, now.PictureMotion, reach, size, opacity, t);
+            else        // (the picture shape without a picture is a ripple)
+                Paint(g, now.Click, splash.Colour, reach, size, thick, opacity, t, splash.Seed);
+        }
 
         splash.Window.Present(splash.At.X - reach, splash.At.Y - reach);
+    }
+
+    /// <summary>One moment (t from 0 to 1) of a picture click: at most twice "size" wide, around (centre, centre).</summary>
+    public static void PaintPicture(Graphics g, Image picture, string motion, float centre, float size, double opacity, double t)
+    {
+        // An animated GIF shows the frame of this moment.
+        if (picture.FrameDimensionsList.Length > 0 && picture.FrameDimensionsList[0] == FrameDimension.Time.Guid)
+        {
+            int frames = picture.GetFrameCount(FrameDimension.Time);
+
+            if (frames > 1)
+                picture.SelectActiveFrame(FrameDimension.Time, Math.Min(frames - 1, (int)(t * frames)));
+        }
+
+        float eased = (float)(1 - Math.Pow(1 - t, 3));
+        float grown = motion == "grow" ? 0.45f + 0.55f * eased : motion == "spin" ? 0.7f + 0.3f * eased : 1f;
+        float scale = size * 2 * grown / Math.Max(picture.Width, picture.Height);
+        float w = picture.Width * scale, h = picture.Height * scale;
+        float fade = (float)(opacity * Math.Min(1, 2.5 * (1 - t)));
+
+        System.Drawing.Drawing2D.GraphicsState before = g.Save();
+        g.InterpolationMode = InterpolationMode.HighQualityBilinear;
+        g.TranslateTransform(centre, centre - (motion == "float" ? size * eased : 0));
+
+        if (motion == "spin")
+            g.RotateTransform(180 * eased);
+
+        using ImageAttributes through = new();
+        through.SetColorMatrix(new ColorMatrix { Matrix33 = fade });
+        g.DrawImage(picture, new[] { new PointF(-w / 2, -h / 2), new PointF(w / 2, -h / 2), new PointF(-w / 2, h / 2) },
+            new RectangleF(0, 0, picture.Width, picture.Height), GraphicsUnit.Pixel, through);
+        g.Restore(before);
     }
 
     /// <summary>One moment (t from 0 to 1) of a click effect around (centre, centre).</summary>

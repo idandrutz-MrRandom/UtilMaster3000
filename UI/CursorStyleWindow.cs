@@ -18,6 +18,8 @@ internal sealed class CursorStyleWindow : MenuWindow
     private static readonly string[] Halos = { "off", "always", "pressed" };
     private static readonly string[] Looks = { "arrow", "dot", "ring", "cross", "files" };
     private static readonly string[] Spots = { "corner", "centre" };
+    private static readonly string[] Motions = { "grow", "spin", "float", "still" };
+    private const string Pictures = "Pictures|*.png;*.gif;*.jpg;*.jpeg;*.bmp;*.ico";
 
     /// <summary>True when the window closed to be opened again (everything was put back to how it started).</summary>
     public bool Again { get; private set; }
@@ -45,8 +47,31 @@ internal sealed class CursorStyleWindow : MenuWindow
 
         Rows.Head("CLICKS");
         Rows.Toggle("Clicks", "Draw something where you click", look.Clicks, on => { look.Clicks = on; changed(); });
-        Rows.Drop("Shape", new[] { "ripple", "pulse", "burst", "sparks", "target" }, Math.Max(0, Array.IndexOf(PointerEffects.ClickStyles, look.Style)),
-            i => { look.Style = PointerEffects.ClickStyles[i]; changed(); });
+        ThemedDropDown shape = Rows.Drop("Shape", new[] { "ripple", "pulse", "burst", "sparks", "target", "your picture" },
+            Math.Max(0, Array.IndexOf(PointerEffects.ClickStyles, look.Style)), i => { look.Style = PointerEffects.ClickStyles[i]; changed(); });
+
+        // A picture for a button; choosing one picks the "your picture" shape.
+        void PictureRow(string label, Func<string> get, Action<string> set, string none) =>
+            FileRow(label, get, none, Pictures, file =>
+            {
+                set(file);
+
+                if (file.Length > 0)
+                {
+                    look.Style = "picture";
+                    look.Clicks = true;
+                    shape.SelectedIndex = Array.IndexOf(PointerEffects.ClickStyles, "picture");
+                }
+
+                changed();
+            });
+
+        PictureRow("Picture", () => look.LeftPicture, v => look.LeftPicture = v, "-");
+        PictureRow("Right's picture", () => look.RightPicture, v => look.RightPicture = v, "same as the left");
+        PictureRow("Middle's picture", () => look.MiddlePicture, v => look.MiddlePicture = v, "same as the left");
+        Rows.Drop("It moves", new[] { "grows", "spins", "floats up", "stays" }, Math.Max(0, Array.IndexOf(Motions, look.PictureMotion)),
+            i => { look.PictureMotion = Motions[i]; changed(); });
+        Rows.Hint("A picture of your own (an animated GIF plays too). Size and Lasts below apply to it.", 40);
         ColourRow("Left button", () => look.Left, v => look.Left = v, MenuSkin.Accent, changed, changed);
         ColourRow("Right button", () => look.Right, v => look.Right = v, MenuSkin.Accent, changed, changed);
         ColourRow("Middle button", () => look.Middle, v => look.Middle = v, MenuSkin.Accent, changed, changed);
@@ -75,6 +100,28 @@ internal sealed class CursorStyleWindow : MenuWindow
             i => { look.PointerLook = Looks[i]; Pointers(); });
         ColourRow("Colour", () => look.PointerColour, v => look.PointerColour = v, MenuSkin.Accent, () => { }, changed);
         Rows.Slider("Size", 24, 128, look.PointerSize, v => look.PointerSize = v, v => v + " px", changed);
+        Dictionary<string, Action> shown = new();
+
+        // The arrow is the everyday pointer: its picture is chosen right here (the others are further down).
+        shown["main"] = FileRow("Your picture", () => look.Files.GetValueOrDefault("arrow", ""), "-",
+            "Pointers and pictures|*.cur;*.ani;*.ico;*.png;*.bmp;*.gif;*.jpg;*.jpeg", file =>
+            {
+                if (file.Length == 0)
+                {
+                    look.Files.Remove("arrow");
+                    changed();
+                }
+                else
+                {
+                    look.Files["arrow"] = file;
+                    Pointers();
+                }
+
+                foreach (Action show in shown.Values)
+                    show();
+            });
+        Rows.Drop("It clicks at", new[] { "its top left corner", "its middle" }, Math.Max(0, Array.IndexOf(Spots, look.PictureClicksAt)),
+            i => { look.PictureClicksAt = Spots[i]; Pointers(); });
         Rows.Hint("Windows' own settings are not touched: closing the program brings your usual pointers back.", 40);
 
         Rows.Head("MY OWN POINTER FILES");
@@ -86,6 +133,8 @@ internal sealed class CursorStyleWindow : MenuWindow
         {
             foreach ((string id, Label label) in names)
                 label.Text = look.Files.TryGetValue(id, out string? file) ? Path.GetFileName(file) : "-";
+
+            shown["main"]();
         }
 
         MenuButton folder = Secondary("Choose a folder...", () =>
@@ -144,8 +193,6 @@ internal sealed class CursorStyleWindow : MenuWindow
             Rows.Row(name, line, 38);
         }
 
-        Rows.Drop("A picture clicks at", new[] { "its top left corner", "its middle" }, Math.Max(0, Array.IndexOf(Spots, look.PictureClicksAt)),
-            i => { look.PictureClicksAt = Spots[i]; Pointers(); });
         ShowNames();
 
         Place(Rows.Table);
@@ -165,5 +212,38 @@ internal sealed class CursorStyleWindow : MenuWindow
             })
         }, rightToLeft: true);
         Body.AutoScrollMinSize = Size.Empty;
+    }
+
+    // A file's name with Choose and Clear; returns what shows the name again.
+    private Action FileRow(string label, Func<string> get, string none, string filter, Action<string> chosen)
+    {
+        Panel line = new();
+        Label name = new() { AutoEllipsis = true, Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
+        void Show_() => name.Text = get() is { Length: > 0 } file ? Path.GetFileName(file) : none;
+
+        MenuButton pick = Secondary("Choose...", () =>
+        {
+            using OpenFileDialog dialog = new() { Filter = filter, Title = label };
+
+            if (dialog.ShowDialog(this) != DialogResult.OK)
+                return;
+
+            chosen(dialog.FileName);
+            Show_();
+        });
+        MenuButton clear = Secondary("Clear", () =>
+        {
+            chosen("");
+            Show_();
+        });
+        pick.Dock = DockStyle.Right;
+        clear.Dock = DockStyle.Right;
+        line.Controls.Add(name);
+        line.Controls.Add(pick);
+        line.Controls.Add(clear);
+        Rows.Row(label, line, 38);
+        Show_();
+
+        return Show_;
     }
 }

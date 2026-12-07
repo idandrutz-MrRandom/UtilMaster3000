@@ -1,6 +1,9 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
+using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using UtilMaster3000.Ui;
 
 namespace UtilMaster3000;
@@ -15,6 +18,41 @@ public sealed partial class MainForm
     private PointerEffects? pointerEffects;
     private string pointersIn = "";
     private bool pointersFollowTheme;
+
+    private readonly Dictionary<string, (DateTime Written, Image Picture)> clickPictures = new();
+
+    // A click picture, read once per version of its file. The file is not kept open.
+    private Image? ClickPicture(string file)
+    {
+        if (file.Length == 0 || !File.Exists(file))
+            return null;
+
+        DateTime written = File.GetLastWriteTimeUtc(file);
+
+        if (clickPictures.TryGetValue(file, out (DateTime Written, Image Picture) kept) && kept.Written == written)
+            return kept.Picture;
+
+        try
+        {
+            // (a GIF must stay on its own stream to keep its frames)
+            Image picture = Image.FromStream(new MemoryStream(File.ReadAllBytes(file)));
+
+            if (Path.GetExtension(file).ToLowerInvariant() != ".gif")
+            {
+                float fit = Math.Min(1, 400f / Math.Max(picture.Width, picture.Height));
+                Bitmap small = new(picture, Math.Max(1, (int)(picture.Width * fit)), Math.Max(1, (int)(picture.Height * fit)));
+                picture.Dispose();
+                picture = small;
+            }
+
+            clickPictures[file] = (written, picture);
+            return picture;
+        }
+        catch (Exception ex) when (ex is IOException or ArgumentException or OutOfMemoryException or UnauthorizedAccessException or ExternalException)
+        {
+            return null;        // not a picture: a ripple shows instead
+        }
+    }
 
     // At start, and after every change.
     private void ApplyCursorSettings()
@@ -58,6 +96,8 @@ public sealed partial class MainForm
             Click = fx.Clicks ? fx.Style : "",
             Left = Own(fx.Left), Right = Own(fx.Right), Middle = Own(fx.Middle),
             Size = fx.Size, Ms = fx.Ms, Thickness = fx.Thickness, Opacity = fx.Opacity,
+            LeftPicture = ClickPicture(fx.LeftPicture), RightPicture = ClickPicture(fx.RightPicture), MiddlePicture = ClickPicture(fx.MiddlePicture),
+            PictureMotion = fx.PictureMotion,
             Halo = fx.Halo, HaloColour = Own(fx.HaloColour), HaloSize = fx.HaloSize, HaloOpacity = fx.HaloOpacity,
             Trail = fx.Trail, TrailColour = Own(fx.TrailColour), TrailSize = fx.TrailSize, TrailMs = fx.TrailMs, TrailOpacity = fx.TrailOpacity
         };

@@ -4,6 +4,7 @@ Newest first. Each version is a "## version - date" heading followed by "- " lin
 this file is built into the program and shown in About > Updates > Update log.
 
 ## 1.0.4 - 2026-12-07
+- New: Cursor effects can use your own pictures: as the click effect (one for each mouse button, growing, spinning, floating up or staying; animated GIFs play) and, with a Choose button beside the pointer look, as the mouse pointer itself
 - New: Setup > Administrator, don't ask again: say Yes to Windows once and the app starts as administrator without asking from then on (a copy kept in Program Files and a Windows scheduled task; a newer version asks once more). Off unless you turn it on; turning it off removes the task
 - Fixed: a screenshot of an area showed a later moment than the one you chose it on (the screen was taken again after selecting), so a video frame was lost; the picture is now cut from the frozen screen you select on, and the screenshot shortcuts take it the instant you press them when the menu is not in the way
 - New: Capture > Microphone shows which microphone recordings use; click for the next one, right-click for the one before
