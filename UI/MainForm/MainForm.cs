@@ -84,7 +84,7 @@ public sealed partial class MainForm : Form
     private bool exitRequested;
 
     // UI tweening state
-    private readonly System.Windows.Forms.Timer uiTimer = new() { Interval = 15 };
+    private readonly FrameTimer uiTimer = new();          // (at the screen's refresh rate)
     private readonly Stopwatch uiClock = new();
     private long lastUiTick;
     private float menuHeightCurrent;
@@ -198,6 +198,10 @@ public sealed partial class MainForm : Form
         ApplyCapsLockSetting();
         FormClosed += (_, _) => capsLock.Dispose();
         After(700, ApplyCursorSettings);               // cursor effects and own pointers, when left on
+        After(1000, ShowDesktopGroups);               // the app groups on the desktop
+
+        if (settings.Wallpaper.On)
+            After(1500, ApplyWallpaper);              // the living background behind the icons
         FormClosed += (_, _) => EndCursorEffects();
         After(900, ApplyDockBarSetting);              // the desktop bar, when it was left on
         After(5000, PrepareAppGrid);                  // the app menu ready to appear, when it is the main menu
@@ -675,6 +679,7 @@ public sealed partial class MainForm : Form
         currentPage == "Typing" ? "Setup" :
         currentPage == "Code" ? "Tools" :
         currentPage == "Sticky" ? "Tools" :
+        currentPage == "Groups" ? "Tools" :
         currentPage == "Editor" ? "Tools" :
         currentPage == "WhatsNew" ? "About" :
         currentPage == "Dictation" ? "Tools" :
@@ -1154,7 +1159,7 @@ public sealed partial class MainForm : Form
                     {
                         selectedIndex = bound.Absolute;
                         UpdateRowStates();
-                        ActivateEntry(bound.Entry);
+                        ClickEntry(bound.Entry);
                     }
                     else if (e.Button == MouseButtons.Right && bound.Entry.runAlt != null)
                     {
@@ -2010,6 +2015,7 @@ public sealed partial class MainForm : Form
         string? expandText = null,
         Image? expandImage = null,
         Image? iconBitmap = null,
-        Action? runAlt = null
+        Action? runAlt = null,
+        Action? runDouble = null
     );
 }

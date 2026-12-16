@@ -141,7 +141,10 @@ internal sealed class VideoPlayerForm : Form
         if (index + 1 < playlist.Count)
             Open(index + 1);
         else if (repeat == RepeatMode.Playlist && playlist.Count > 1)
+        {
+            Fresh();
             Open(0);
+        }
         else if (SkipToRecommended && (EndScreenVisible && endChoices.Count > 0 ? endChoices[0] : BuildChoices(1).FirstOrDefault()) is TubeVideo pick)
             PlayChoice(pick);
         else
@@ -634,12 +637,14 @@ internal sealed class VideoPlayerForm : Form
     private static readonly double[] BoostLevels = { 1.0, 1.5, 2.0, 3.0 };
 
     /// <summary>Opens the player (one window at a time) at the given item.</summary>
-    public static VideoPlayerForm Play(List<TubeVideo> playlist, int index)
+    public static VideoPlayerForm Play(List<TubeVideo> playlist, int index) => Play(playlist, index, asPlaylist: false);
+
+    private static VideoPlayerForm Play(List<TubeVideo> playlist, int index, bool asPlaylist)
     {
         if (current != null)
             CloseAnimation.CloseNow(current);
 
-        current = new VideoPlayerForm(playlist, index);
+        current = new VideoPlayerForm(playlist, index, asPlaylist);
         current.FormClosed += (_, _) => current = null;
         OpenAnimation.Show(current);
 
@@ -650,13 +655,13 @@ internal sealed class VideoPlayerForm : Form
     /// Plays a playlist in the order given: each video is followed by the next one
     /// in the list, and with loop on the list starts again after the last.
     /// </summary>
-    public static VideoPlayerForm PlayList(List<TubeVideo> playlist, bool loop, int start = 0)
+    public static VideoPlayerForm PlayList(List<TubeVideo> playlist, bool loop, int start = 0, bool shuffled = false)
     {
         // Starting in the middle (say song 2) plays on to the end; with loop on the
         // cycle then restarts from the first.
-        VideoPlayerForm player = Play(playlist, Math.Clamp(start, 0, Math.Max(0, playlist.Count - 1)));
+        VideoPlayerForm player = Play(playlist, Math.Clamp(start, 0, Math.Max(0, playlist.Count - 1)), asPlaylist: true);
 
-        player.playlistMode = true;
+        player.reshuffle = shuffled;
         player.repeat = loop ? RepeatMode.Playlist : RepeatMode.Off;
         player.UpdateButtons();
 
@@ -740,10 +745,11 @@ internal sealed class VideoPlayerForm : Form
     public static bool ForceBridge { get; set; }
     public static bool NoUpgrade { get; set; }
 
-    private VideoPlayerForm(List<TubeVideo> playlist, int index)
+    private VideoPlayerForm(List<TubeVideo> playlist, int index, bool asPlaylist)
     {
         WpfLite.Prepare();
         this.playlist = playlist;
+        playlistMode = asPlaylist;      // (known before the first video opens)
 
         Text = "UtilTube";
         BackColor = Color.Black;
@@ -1014,17 +1020,28 @@ internal sealed class VideoPlayerForm : Form
 
     private void LayoutBar()
     {
+        // A picture is not a video: only what a picture can do stays on the bar.
+        foreach (Control part in new Control[] { seek, play, muteButton, volumeBar, time, repeatButton, speedButton, addButton })
+            part.Visible = !imageMode;
+
         // top row: seek line across the full width
         seek.SetBounds(6, 2, Math.Max(60, bar.Width - 12), 16);
 
         // bottom row: the playback group in the middle (easy to reach) ...
-        int y = 20;
+        int y = imageMode ? 12 : 20;
         int groupWidth = 32 + 32 + 36 + 32 + 78 + TimeLabelWidth;
         int x = Math.Max(6, (bar.Width - groupWidth) / 2);
 
         prev.Location = new Point(x, y); x += 32;
         play.Location = new Point(x, y); x += 32;
         next.Location = new Point(x, y); x += 36;
+
+        if (imageMode)
+        {
+            prev.Location = new Point(bar.Width / 2 - 34, y);
+            next.Location = new Point(bar.Width / 2 + 2, y);
+        }
+
         muteButton.Location = new Point(x, y); x += 32;
         volumeBar.SetBounds(x, y, 70, 28); x += 78;
         time.AutoSize = false;
@@ -1051,9 +1068,17 @@ internal sealed class VideoPlayerForm : Form
         if (i < 0 || i >= playlist.Count)
             return;
 
+        Stopwatch step = Stopwatch.StartNew();
         SaveProgress();
+        Slow(step, "saving the place in the last video");
+
+        // The one being left was converted while it played: going back to it needs nothing.
+        if (playlistMode && !playingKept && proxy?.KeptCopy is string played && index >= 0 && index < playlist.Count)
+            ready.Keep(Current.Id, played);
         resolveCts?.Cancel();
+        Slow(step, "stopping the last lookup");
         HideEndScreen();
+        Slow(step, "hiding the end screen");
 
         Dbg($"Open({i}) {playlist[i].Title}  (was index {index})");
 
@@ -1069,6 +1094,11 @@ internal sealed class VideoPlayerForm : Form
         duration = 0;
         bridged = false;
         streamRetries = 0;
+        playingKept = false;
+        openAt = -1;
+        swaps = 0;
+        swapDeclined = false;
+        swapTried.Clear();
         stallRestarts = 0;
         prematureEnds = 0;
         lastPlayPosition = 0;
@@ -1091,9 +1121,10 @@ internal sealed class VideoPlayerForm : Form
         if (!(video.File != null && File.Exists(video.File)) && !LocalMedia.IsLocalId(video.Id))
             StreamProxy.NoteStarting();
 
-        // Resume where you stopped (only saved videos keep a position).
+        // Resume where you stopped (only saved videos keep a position). In a playlist every video starts at its beginning:
+        // a song skipped halfway once came up halfway the next time round.
         TubeVideo? saved = TubeLibrary.Instance.Get(video.Id);
-        pendingResume = saved != null && saved.Position > 5 ? saved.Position : 0;
+        pendingResume = !playlistMode && saved != null && saved.Position > 5 ? saved.Position : 0;
 
         // The speed you last used for this channel (YouTube forgets it).
         TubeSettings settings = TubeLibrary.Instance.Settings;
@@ -1109,6 +1140,7 @@ internal sealed class VideoPlayerForm : Form
         ApplySpeed();
 
         imageMode = false;
+        LayoutBar();
         picture.Visibility = System.Windows.Visibility.Collapsed;
         picture.Source = null;
 
@@ -1124,8 +1156,81 @@ internal sealed class VideoPlayerForm : Form
             return;
         }
 
+        // Got ready ahead of time (or kept from playing before): an ordinary file, nothing to look up, fetch or convert.
+        if (ready.Find(video.Id) is string file)
+        {
+            Dbg("from the ready file");
+            proxy?.ResetLoaded();
+            playingKept = true;
+            StartSource(new Uri(file));
+            return;
+        }
+
         // Not saved: stream it right away (360p, instant start).
+        Slow(step, "setting the player up");
         _ = StreamAsync(video, i);
+        Slow(step, "starting the stream");
+    }
+
+    // ---------- the neighbours of a playlist, ready before they are wanted ----------
+
+    private readonly ReadySongs ready = new();
+
+    private void GetNeighboursReady()
+    {
+        if (!playlistMode || playlist.Count < 2)
+            return;
+
+        List<TubeVideo> near = new();
+
+        foreach (int step in new[] { 1, -1, 2, -2 })
+        {
+            int i = index + step;
+
+            if (repeat == RepeatMode.Playlist)
+                i = (i % playlist.Count + playlist.Count) % playlist.Count;
+
+            if (i < 0 || i >= playlist.Count || i == index)
+                continue;
+
+            TubeVideo next = playlist[i];
+
+            // (saved ones are files already; a very long one is not worth holding on disk)
+            if (next.File == null && !LocalMedia.IsLocalId(next.Id) && next.Duration is > 0 and <= 900 && near.All(v => v.Id != next.Id))
+                near.Add(next);
+        }
+
+        HashSet<string> stay = near.Select(v => v.Id).Append(Current.Id).ToHashSet();
+
+        // Over a game only the two you can step to, and slowly.
+        if (MediaCardWindow.SomethingFillsScreen())
+            near = near.Take(2).ToList();
+
+        ready.Around(stay, near, LoadAheadAsync);
+    }
+
+    private async Task<string?> LoadAheadAsync(TubeVideo video, CancellationToken ct)
+    {
+        StreamPlan plan = await YtDlp.PlanAsync(video.Id, null, YtDlp.StartHeight, ct);
+
+        // (one that needs converting the picture is left for when it is played: that is heavy work)
+        if (IsDisposed || !plan.CopyVideo || plan.Inputs.Count == 0)
+            return null;
+
+        proxy ??= new StreamProxy();
+
+        return await proxy.PreloadAsync(
+            new BridgeSpec(plan.Inputs.Select(x => new BridgeInput(x.Url, x.Headers)).ToList(), 0, true),
+            MediaCardWindow.SomethingFillsScreen() ? 1_000_000 : 0, ct);      // (over a game: about 8 Mbit/s)
+    }
+
+    // The window stands still while a step between videos takes long: the log says which one it was.
+    private static void Slow(Stopwatch step, string what)
+    {
+        if (step.ElapsedMilliseconds > 250)
+            Dbg($"slow: {what} took {step.ElapsedMilliseconds} ms");
+
+        step.Restart();
     }
 
     private double Pos =>
@@ -1133,10 +1238,39 @@ internal sealed class VideoPlayerForm : Form
 
     private void SetPos(double seconds)
     {
-        if (bridged)
+        if (bridged && proxy?.KeptCopy is string kept && File.Exists(kept))
+            PlayKept(kept, seconds);
+        else if (bridged)
             RestartBridge(seconds);
+        else if (openAt >= 0)
+            openAt = seconds;           // (the kept file is still opening)
         else
             media.Position = TimeSpan.FromSeconds(seconds);
+    }
+
+    private bool playingKept;       // a streamed video now played from its kept, fully converted file
+    private double openAt = -1;     // where to go once it has opened
+
+    // From the stream to the finished file at the same video: from here on, jumping is instant and picture and sound stay together.
+    private void PlayKept(string file, double seconds)
+    {
+        Dbg($"from the kept file at {seconds:0.0}s");
+
+        bool wasPlaying = playing;
+        restartGeneration++;            // (no restart is waited for any more)
+        bridged = false;
+        bridgeOffset = 0;
+        playingKept = true;
+        openAt = Math.Max(0, seconds);
+        lastPlayPosition = openAt;
+        proxy!.ResetLoaded();
+        media.Source = new Uri(file);
+        ApplySpeed();
+
+        if (wasPlaying)
+            media.Play();
+        else
+            media.Pause();
     }
 
     private static bool PlaysNatively(string file) =>
@@ -1193,6 +1327,7 @@ internal sealed class VideoPlayerForm : Form
             Text = "Cannot show this picture";
         }
 
+        LayoutBar();
         UpdateButtons();
     }
 
@@ -1379,6 +1514,13 @@ internal sealed class VideoPlayerForm : Form
             if (attempt >= 3)
             {
                 Dbg("restart: gave up after 4 tries");
+
+                // (YouTube refusing every request for it ends up here: another upload of the same title may well play)
+                int target = OnUiThread(() => index, -1);
+
+                if (target >= 0 && await TrySameTitleAsync(OnUiThread(() => Current, new TubeVideo()), target))
+                    return;
+
                 OnUiThread(() => { Say("Couldn't reconnect. Press F5 to try again, or reopen the video."); return 0; }, 0);
                 return;
             }
@@ -1564,6 +1706,15 @@ internal sealed class VideoPlayerForm : Form
         }
     }
 
+    // A shuffled list that starts over is shuffled again (not the same order for ever).
+    private bool reshuffle;
+
+    private void Fresh()
+    {
+        if (reshuffle && playlist.Count > 1)
+            Shuffler.Again(playlist, playlist[^1]);
+    }
+
     private static bool IsUnavailableError(string message) =>
         System.Text.RegularExpressions.Regex.IsMatch(message,
             @"unavailable|not available|private video|has been removed|terminated|deleted|no longer|blocked|copyright|members[- ]only|who has blocked",
@@ -1665,6 +1816,10 @@ internal sealed class VideoPlayerForm : Form
         catch (Exception ex)
         {
             if (IsDisposed || index != target)
+                return;
+
+            // Another upload of the same video (a song most of all) is tried before giving up or moving on.
+            if (await TrySameTitleAsync(video, target))
                 return;
 
             // In a playlist a dead entry (deleted, private, blocked) is skipped, not a stop sign.
@@ -2197,6 +2352,7 @@ internal sealed class VideoPlayerForm : Form
 
         // Playing a playlist: get the next songs ready now, so there is no silence between them.
         PrefetchNextSongs();
+        GetNeighboursReady();
 
         // A new video: new suggestions.
         sideStale = true;
@@ -2210,6 +2366,12 @@ internal sealed class VideoPlayerForm : Form
             : media.NaturalDuration.HasTimeSpan
                 ? media.NaturalDuration.TimeSpan.TotalSeconds
                 : 0;
+
+        if (openAt >= 0)
+        {
+            media.Position = TimeSpan.FromSeconds(openAt);
+            openAt = -1;
+        }
 
         // Continue where you left off (unless it was nearly finished).
         if (pendingResume > 0 && pendingResume < duration - 10)
@@ -2263,10 +2425,13 @@ internal sealed class VideoPlayerForm : Form
 
         endedHandled = true;
 
+        Stopwatch step = Stopwatch.StartNew();
         TubeVideo? inLibrary = TubeLibrary.Instance.Get(Current.Id);
 
         if (inLibrary != null)
             TubeLibrary.Instance.SetWatched(inLibrary, true);
+
+        Slow(step, "marking the last video watched");
 
         if (repeat == RepeatMode.One)
         {
@@ -2295,6 +2460,7 @@ internal sealed class VideoPlayerForm : Form
         // Repeating the whole list: wrap around after the last video.
         if (repeat == RepeatMode.Playlist && index + 1 >= playlist.Count && playlist.Count > 0)
         {
+            Fresh();
             Open(0);
             return;
         }
@@ -2348,8 +2514,121 @@ internal sealed class VideoPlayerForm : Form
         }
     }
 
+    // ---------- a video that will not load: the same title from another upload ----------
+
+    private readonly HashSet<string> swapTried = new();
+    private int swaps;
+    private bool swapDeclined;
+
+    private async Task SwapOrAskAsync(Exception? error)
+    {
+        int target = index;
+
+        if (await TrySameTitleAsync(Current, target))
+            return;
+
+        swapDeclined = true;
+        OnUi(() =>
+        {
+            if (!IsDisposed && index == target)
+                OnFailed(error);
+        });
+    }
+
+    private static string Plain(string text) =>
+        System.Text.RegularExpressions.Regex.Replace(text.ToLowerInvariant(), @"[^\p{L}\p{N}]+", " ").Trim();
+
+    // Looks the title up and plays the best other upload: same words, about the same length. Three tries per video at most.
+    private async Task<bool> TrySameTitleAsync(TubeVideo bad, int target)
+    {
+        if (swaps >= 3 || bad.File != null || LocalMedia.IsLocalId(bad.Id) || bad.Title.Length == 0 || IsDisposed)
+            return false;
+
+        swaps++;
+        swapTried.Add(bad.Id);
+        OnUi(() =>
+        {
+            if (!IsDisposed && index == target)
+                Say("Could not load it, looking for the same video...");
+        });
+
+        string[] words = Plain(bad.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        string query = bad.Channel.Length > 0 && !Plain(bad.Title).Contains(Plain(bad.Channel)) ? bad.Title + " " + bad.Channel : bad.Title;
+        VideoInfo? pick = null;
+
+        try
+        {
+            List<VideoInfo> found = await YtDlp.SearchAsync(query, 10, false, CancellationToken.None);
+
+            foreach (VideoInfo candidate in found)
+            {
+                if (swapTried.Contains(candidate.Id))
+                    continue;
+
+                HashSet<string> theirs = Plain(candidate.Title).Split(' ', StringSplitOptions.RemoveEmptyEntries).ToHashSet();
+                double shared = words.Length == 0 ? 0 : words.Count(theirs.Contains) / (double)words.Length;
+                bool length = bad.Duration <= 0 || candidate.Duration <= 0 || Math.Abs(candidate.Duration - bad.Duration) <= Math.Max(25, bad.Duration * 0.3);
+
+                if (shared >= 0.6 && length)
+                {
+                    pick = candidate;
+                    break;
+                }
+            }
+        }
+        catch (Exception ex)        // (whatever goes wrong here, the old message must still come)
+        {
+            Dbg("same-title search failed: " + ex.Message);
+        }
+
+        if (pick == null || IsDisposed)
+            return false;
+
+        Dbg($"swapping \"{bad.Title}\" ({bad.Id}) for \"{pick.Title}\" ({pick.Id})");
+
+        OnUi(() =>
+        {
+            if (IsDisposed || index != target)
+                return;
+
+            TubeVideo other = new() { Id = pick.Id, Title = pick.Title, Channel = pick.Channel, Duration = pick.Duration };
+            playlist[target] = other;
+            TubeLibrary.NowPlayingId = other.Id;
+            Text = "Loading...  " + other.Title;
+            streamRetries = 0;
+            Opened = false;
+            bridged = false;
+            Say("Playing another upload: " + Trunc(other.Title, 40));
+            _ = StreamAsync(other, target);
+        });
+
+        return true;
+    }
+
     private void OnFailed(Exception? error)
     {
+        // Windows would not play a ready file: streamed the ordinary way after all.
+        if (playingKept && bridgeBase == null)
+        {
+            Dbg("ready file failed (" + error?.Message + "), streaming");
+            playingKept = false;
+            ready.Forget(Current.Id);
+            _ = StreamAsync(Current, index);
+            return;
+        }
+
+        // Windows would not play the kept file: back to the converted stream, at the same place.
+        if (playingKept && bridgeBase != null)
+        {
+            Dbg("kept file failed (" + error?.Message + "), converting again");
+            double at = openAt >= 0 ? openAt : lastPlayPosition;
+            playingKept = false;
+            openAt = -1;
+            bridged = true;
+            RestartBridge(Math.Max(0, at));
+            return;
+        }
+
         // Direct playback was refused: convert it instead (once).
         if (fallback != null)
         {
@@ -2406,6 +2685,13 @@ internal sealed class VideoPlayerForm : Form
                     _ = StreamAsync(Current, index);
             }));
 
+            return;
+        }
+
+        // It will not play: another upload of the same title is looked for before the question is asked.
+        if (!swapDeclined && Current.File == null && !LocalMedia.IsLocalId(Current.Id))
+        {
+            _ = SwapOrAskAsync(error);
             return;
         }
 
@@ -2725,7 +3011,7 @@ internal sealed class VideoPlayerForm : Form
             return;
         }
 
-        if (bridged)
+        if (bridged || playingKept)
         {
             Say("Boost is not available while the video is being converted");
             return;
@@ -4002,6 +4288,7 @@ internal sealed class VideoPlayerForm : Form
         media.Source = null;
         host.Dispose();
 
+        ready.Dispose();        // (after the player let go of its file, before the server goes)
         proxy?.Dispose();
         proxy = null;
 

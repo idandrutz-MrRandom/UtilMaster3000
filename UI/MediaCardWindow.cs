@@ -30,10 +30,12 @@ internal sealed class MediaCardWindow : Form
     private readonly Func<MediaState?> read;
     private readonly MediaCard card = new() { Dock = DockStyle.Fill };
     private readonly System.Windows.Forms.Timer tick = new() { Interval = 250 };
-    private readonly System.Windows.Forms.Timer slide = new() { Interval = 15 };
+    private readonly FrameTimer slide = new();
+    private readonly System.Diagnostics.Stopwatch sliding = new();
+    private double slidAlready;                 // milliseconds of the slide that count as done when it starts
     private MediaState? state;
     private Point rest, from;
-    private long started, leaveAt;
+    private long leaveAt;
     private bool leaving, menuOpen, forVolume;
     private Image? tintFor;
     private Color tint, vivid;
@@ -174,7 +176,8 @@ internal sealed class MediaCardWindow : Form
 
         from = new Point(rest.X + offset.X, rest.Y + offset.Y);
         leaving = false;
-        started = Environment.TickCount64 - (long)(look.SlideMs * (1 - Math.Cbrt(1 - there)));
+        slidAlready = look.SlideMs * (1 - Math.Cbrt(1 - there));
+        sliding.Restart();
         Opacity = look.SlideMs > 0 ? Full * there : Full;
         Location = new Point((int)Math.Round(from.X + (rest.X - from.X) * there), (int)Math.Round(from.Y + (rest.Y - from.Y) * there));
 
@@ -334,7 +337,7 @@ internal sealed class MediaCardWindow : Form
     private void Slide()
     {
         double lasts = Math.Max(1, look.SlideMs * (leaving ? 0.7 : 1.0));
-        double part = Math.Clamp((Environment.TickCount64 - started) / lasts, 0, 1);
+        double part = Math.Clamp((slidAlready + sliding.Elapsed.TotalMilliseconds) / lasts, 0, 1);
         double eased = 1 - Math.Pow(1 - part, 3);
         double shown = leaving ? 1 - eased : eased;
 
@@ -385,7 +388,8 @@ internal sealed class MediaCardWindow : Form
             return;
 
         leaving = true;
-        started = Environment.TickCount64;
+        slidAlready = 0;
+        sliding.Restart();
         slide.Start();
     }
 

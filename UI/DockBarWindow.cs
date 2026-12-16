@@ -18,9 +18,14 @@ internal sealed class DockBarWindow : Form
     private readonly BarStrip strip = new() { Dock = DockStyle.Fill };
     private readonly System.Windows.Forms.Timer second = new() { Interval = 1000 };
     private readonly System.Windows.Forms.Timer watch = new() { Interval = 120 };
+    private readonly FrameTimer sliding = new();
     private Rectangle shownAt, hiddenAt;
-    private double slide = 1;          // 1 = in view, 0 = slid away (auto-hide)
+    private double slide = 1, slideTo = 1;          // 1 = in view, 0 = slid away (auto-hide)
     private long leftSince;
+    private long nearSince;            // when the mouse came to the edge of a hidden bar (0 = not near)
+
+    /// <summary>Where the mouse is (the tests give their own).</summary>
+    internal Func<Point> MouseAt { get; set; } = () => Cursor.Position;
     private bool reserved;
     private bool aside;                // something fills the screen
     private bool menuOpen;
@@ -82,6 +87,7 @@ internal sealed class DockBarWindow : Form
         };
         second.Tick += (_, _) => Fill();
         watch.Tick += (_, _) => Watch();
+        sliding.Tick += (_, _) => SlideOn();
         Theme.Configured += Apply;
     }
 
@@ -161,13 +167,17 @@ internal sealed class DockBarWindow : Form
     /// <summary>Takes the items again now (after the program changed what is on the bar).</summary>
     public void Refill()
     {
+        if (aside)
+            return;
+
         Fill();
         Place();
     }
 
     private void Fill()
     {
-        if (menuOpen || strip.Busy)
+        // (out of sight over a full-screen game: nothing is built, so the song, volume and app lists are not read meanwhile)
+        if (menuOpen || strip.Busy || aside)
             return;
 
         int before = look.Fit ? strip.NaturalLength() : 0;
@@ -467,16 +477,24 @@ internal sealed class DockBarWindow : Form
         {
             aside = full;
             Visible = !full;
+
+            if (!full)
+                Refill();       // (it was not kept up to date while out of sight)
         }
 
         if (aside)
+        {
+            sliding.Stop();
             return;
+        }
 
         bool maximised = MaximisedInFront();
         bool hides = !look.Floating && (look.AutoHide || look.Windows == "dodge" && maximised);
 
         if (!hides)
         {
+            sliding.Stop();
+
             if (slide < 1)
             {
                 slide = 1;
@@ -487,28 +505,46 @@ internal sealed class DockBarWindow : Form
             return;
         }
 
-        Point mouse = Cursor.Position;
+        Point mouse = MouseAt();
         // Going for a maximised window's close button must not call the bar over it.
         bool atButtons = maximised && look.Edge == "top" && slide <= 0.01 && mouse.X >= Home.WorkingArea.Right - MenuSkin.Scale(170);
-        bool wanted = menuOpen || strip.Busy || !atButtons && Wants(mouse, shownAt, Home.WorkingArea, look.Edge, look.Reveal, slide > 0.01);
+        bool forced = menuOpen || strip.Busy;
+        bool near = forced || !atButtons && Wants(mouse, shownAt, Home.WorkingArea, look.Edge, look.Reveal, slide > 0.01);
+        bool wanted = near;
+
+        // A hidden bar waits for the mouse to stay near the edge for a while (it is not called by passing the mouse over it).
+        if (near && !forced && slide <= 0.01 && look.OpenDelay > 0)
+        {
+            if (nearSince == 0)
+                nearSince = Environment.TickCount64;
+
+            wanted = Environment.TickCount64 - nearSince >= Math.Clamp(look.OpenDelay, 0, 10000);
+        }
+        else
+            nearSince = 0;
 
         if (wanted)
             leftSince = 0;
         else if (leftSince == 0)
             leftSince = Environment.TickCount64;
 
-        double goal = wanted || slide >= 1 && Environment.TickCount64 - leftSince < Math.Clamp(look.HideDelay, 0, 10000) ? 1 : 0;
+        slideTo = wanted || slide >= 1 && Environment.TickCount64 - leftSince < Math.Clamp(look.HideDelay, 0, 10000) ? 1 : 0;
 
-        if (slide != goal)
-        {
-            slide = goal > slide ? Math.Min(1, slide + 0.2) : Math.Max(0, slide - 0.2);
-            Move_();
-            watch.Interval = 15;
-        }
-        else
-        {
-            watch.Interval = 120;
-        }
+        if (slide != slideTo)
+            sliding.Start();
+
+        watch.Interval = sliding.Enabled || nearSince != 0 ? 30 : 120;        // (quicker to notice a change of mind)
+    }
+
+    // The slide itself, at the screen's refresh rate.
+    private void SlideOn()
+    {
+        double step = sliding.Elapsed / 80.0;
+        slide = slideTo > slide ? Math.Min(slideTo, slide + step) : Math.Max(slideTo, slide - step);
+        Move_();
+
+        if (slide == slideTo)
+            sliding.Stop();
     }
 
     /// <summary>
@@ -599,6 +635,7 @@ internal sealed class DockBarWindow : Form
                 SHAppBarMessage(1 /* ABM_REMOVE */, ref data);
 
             reserved = false;
+            reservedFor = null;
             return Rectangle.Empty;
         }
 
@@ -612,6 +649,11 @@ internal sealed class DockBarWindow : Form
         data.Edge = look.Edge switch { "left" => 0u, "top" => 1u, "right" => 2u, _ => 3u };
         data.Rect = new Native4 { Left = all.Left, Top = all.Top, Right = all.Right, Bottom = all.Bottom };
 
+        // Told to Windows only when it changed: every call makes the shell recount the work area and tell every window, which a
+        // running game feels as a hitch (and the bar refills each time a song changes).
+        if (reservedFor is { } kept && kept.Edge == look.Edge && kept.Thick == thick && kept.Screen == all)
+            return reservedRect;
+
         SHAppBarMessage(2 /* ABM_QUERYPOS */, ref data);
 
         switch (look.Edge)
@@ -624,8 +666,14 @@ internal sealed class DockBarWindow : Form
 
         SHAppBarMessage(3 /* ABM_SETPOS */, ref data);
 
-        return Rectangle.FromLTRB(data.Rect.Left, data.Rect.Top, data.Rect.Right, data.Rect.Bottom);
+        reservedRect = Rectangle.FromLTRB(data.Rect.Left, data.Rect.Top, data.Rect.Right, data.Rect.Bottom);
+        reservedFor = (look.Edge, thick, all);
+
+        return reservedRect;
     }
+
+    private (string Edge, int Thick, Rectangle Screen)? reservedFor;
+    private Rectangle reservedRect;
 
     // ---------------------------------------------------------------- the menu
 
@@ -650,6 +698,7 @@ internal sealed class DockBarWindow : Form
         Reserve(false);
         second.Dispose();
         watch.Dispose();
+        sliding.Dispose();
         base.OnFormClosed(e);
     }
 }

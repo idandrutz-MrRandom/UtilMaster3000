@@ -209,6 +209,7 @@ internal static class Theme
         AnimationScale = s.AnimationSpeedPercent <= 0
             ? 60.0
             : Math.Clamp(s.AnimationSpeedPercent, 20, 400) / 100.0;
+        FrameTimer.Limit = s.MenuFps <= 0 ? 0 : Math.Clamp(s.MenuFps, 30, 500);
         ConfigureFont(s);
         Configured?.Invoke();
     }

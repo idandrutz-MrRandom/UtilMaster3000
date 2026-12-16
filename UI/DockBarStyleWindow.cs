@@ -63,6 +63,7 @@ internal sealed class DockBarStyleWindow : MenuWindow
         Rows.Head("BEHAVIOUR");
         Rows.Toggle("Auto-hide", "Show when the mouse is at the edge", look.AutoHide, on => { look.AutoHide = on; changed(); });
         Rows.Slider("Comes at", 1, 120, look.Reveal, v => { look.Reveal = v; live(); }, v => v + " px near", changed);
+        Rows.Slider("Opens after", 0, 3000, look.OpenDelay, v => { look.OpenDelay = v; live(); }, v => v == 0 ? "at once" : (v / 1000.0).ToString("0.0") + " s near", changed);
         Rows.Slider("Goes after", 0, 3000, look.HideDelay, v => { look.HideDelay = v; live(); }, v => v == 0 ? "at once" : (v / 1000.0).ToString("0.0") + " s", changed);
         Rows.Slider("Peeks out", 0, 10, look.Peek, v => { look.Peek = v; live(); }, v => v == 0 ? "nothing" : v + " px", changed);
         string[] modes = { "space", "dodge", "over" };

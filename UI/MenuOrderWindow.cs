@@ -29,7 +29,7 @@ internal sealed class ReorderList : Control
     private int scroll;
     private int lastMouseY;
 
-    private readonly System.Windows.Forms.Timer glide = new() { Interval = 15 };
+    private readonly FrameTimer glide = new();
     private readonly Font textFont = new("Segoe UI", 10f);
     private readonly Font glyphFont = new("Segoe MDL2 Assets", 12f);
     private readonly Font numberFont = new("Segoe UI", 8.5f);
@@ -103,7 +103,7 @@ internal sealed class ReorderList : Control
             }
             else
             {
-                shown[i] += diff * 0.35f;
+                shown[i] += diff * glide.Ease(0.35f);
                 moving = true;
             }
         }
@@ -111,10 +111,12 @@ internal sealed class ReorderList : Control
         // Dragging near the top or bottom edge scrolls the list.
         if (dragging)
         {
+            int step = Math.Max(1, (int)Math.Round(9 * glide.Steps));
+
             if (lastMouseY < 28 && scroll > 0)
-                scroll = Math.Max(0, scroll - 9);
+                scroll = Math.Max(0, scroll - step);
             else if (lastMouseY > Height - 28 && scroll < MaxScroll)
-                scroll = Math.Min(MaxScroll, scroll + 9);
+                scroll = Math.Min(MaxScroll, scroll + step);
 
             UpdateDrag();
             moving = true;

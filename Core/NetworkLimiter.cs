@@ -180,9 +180,14 @@ internal static class NetworkLimiter
             await Task.Delay((int)Math.Min(2000, wait * 1000 / Stopwatch.Frequency), ct);
     }
 
+    /// <summary>The user's "download speed limit" in KB/s, for all downloads together (0 = none).</summary>
+    public static int OwnLimitKb { get; set; }
+
+    /// <summary>What all downloads together may take right now, KB/s (0 = no limit).</summary>
+    public static int TotalDownloadKb => DownloadLimitKb(OwnLimitKb);
+
     /// <summary>
-    /// yt-dlp's speed limit (KB/s) for a download that starts now: the user's own
-    /// limit, lowered to the ceiling when the app is not in front. 0 = unlimited.
+    /// The limit in KB/s right now: the user's own, lowered to the ceiling when the app is not in front. 0 = unlimited.
     /// </summary>
     public static int DownloadLimitKb(int usersOwnKb)
     {

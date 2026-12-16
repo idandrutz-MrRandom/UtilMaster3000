@@ -1304,8 +1304,8 @@ internal sealed class TubeClient : Form
             left = "yt-dlp is not installed yet; it is set up the first time you search.";
         else if (library.Paused)
             left = "Downloads paused.";
-        else if (library.StorageFull)
-            left = "Library is full: raise the size limit in Settings, or watch / delete videos.";
+        else if (library.StorageFull && active == null)
+            left = "Library is over its size limit, so nothing is saved by itself: raise the limit in Settings, or watch / delete videos.";
         else if (library.LowDisk)
             left = "Downloads paused: less than 2 GB of free disk space.";
         else if (active != null)
@@ -1671,7 +1671,7 @@ internal sealed class TubeClient : Form
         // line) so it is offline by the time you want it again.
         if (video.State is VideoState.None or VideoState.Failed or VideoState.Queued)
         {
-            library.Enqueue(video, priority: true);
+            library.Enqueue(video, priority: true, auto: true);
             SetMessage("Playing now. It keeps saving in the background.");
         }
         else if (video.State == VideoState.Downloading)
@@ -1739,7 +1739,7 @@ internal sealed class TubeClient : Form
             if (choice == OnlineChoice.Cancel)
                 return;
 
-            library.Enqueue(items[0], priority: choice == OnlineChoice.SaveOnly);
+            library.Enqueue(items[0], priority: choice == OnlineChoice.SaveOnly, auto: choice != OnlineChoice.SaveOnly);
 
             if (choice == OnlineChoice.Online)
             {
@@ -2491,12 +2491,11 @@ internal sealed class TubeClient : Form
 
         if (shuffle)
         {
-            Random random = new();
-            list = list.OrderBy(_ => random.Next()).ToList();
+            Shuffler.Shuffle(list);
         }
 
         // In order (or shuffled), each video leading into the next; Loop starts it over.
-        VideoPlayerForm.PlayList(list, library.Settings.PlaylistLoop);
+        VideoPlayerForm.PlayList(list, library.Settings.PlaylistLoop, shuffled: shuffle);
     }
 
     private void SavePlaylistOffline()
@@ -2923,12 +2922,12 @@ internal sealed class TubeClient : Form
         Toggle("\uE7FC", "Pause downloads while I am in a game", () => library.Settings.PauseDownloadsInGames,
             v => library.Settings.PauseDownloadsInGames = v,
             "While a game or any other fullscreen program is in front, saving videos stops, so downloads cannot push your ping up. They carry on where they stopped when you leave it.");
-        Cycle("", "Downloads at the same time", new[] { 1, 2, 3 },
+        Cycle("", "Downloads at the same time", new[] { 1, 2, 3, 4, 5 },
             () => library.Settings.Parallel, v => library.Settings.Parallel = v, Count,
-            "More at once is faster but uses more memory and bandwidth.");
+            "Each one uses some memory. The download speed limit is shared between them.");
         Cycle("", "Library size limit", new[] { 10, 25, 50, 100, 250, 500, 1000, 2000 },
             () => library.Settings.MaxGb, v => library.Settings.MaxGb = v, v => v + " GB",
-            "When saved videos take more room than this, the oldest watched ones are deleted.");
+            "When saved videos take more room than this, the oldest watched ones are deleted. If that is not enough, nothing more is saved by itself (what you ask for still is).");
         Cycle("", "Delete downloaded videos after", new[] { 0, 1, 2, 6, 12, 24, 48, 168 },
             () => library.Settings.DownloadDeleteHours, v => library.Settings.DownloadDeleteHours = v,
             v => v == 0 ? "never" : v < 48 ? v + " h" : v / 24 + " days",
@@ -2944,7 +2943,7 @@ internal sealed class TubeClient : Form
         Cycle("", "Download speed limit", new[] { 0, 500, 1000, 2500, 5000, 10000 },
             () => library.Settings.RateKb, v => library.Settings.RateKb = v,
             v => v == 0 ? "none" : v >= 1000 ? v / 1000.0 + " MB/s" : v + " KB/s",
-            "Caps how fast downloads use your connection, so other things stay fast.");
+            "For all downloads together: one download gets all of it, five share it (a fifth each). UtilMusic and Download by link count too.");
         Cycle("", "Check sources and feeds every", new[] { 15, 30, 60, 120, 240, 720, 1440 },
             () => library.Settings.RefreshMinutes, v => library.Settings.RefreshMinutes = v,
             v => v < 60 ? v + " min" : v / 60 + " h",

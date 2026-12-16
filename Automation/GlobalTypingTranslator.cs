@@ -39,9 +39,11 @@ public sealed class GlobalTypingTranslator : IDisposable
     private int wordSeed;
 
     public bool Enabled { get; private set; }
-    public bool HookInstalled => hookHandle != IntPtr.Zero;
 
-    /// <summary>What typed letters turn into (Off = no keyboard hook at all).</summary>
+    /// <summary>False only when the converter is on and Windows refused the hook.</summary>
+    public bool HookInstalled => !Enabled || hookHandle != IntPtr.Zero;
+
+    /// <summary>What typed letters turn into (Off = the converter cannot be switched on).</summary>
     public TypingMode Mode { get; private set; }
 
     /// <summary>Which look "Weird" mode uses (index into <see cref="TextStyler.StyleNames"/>).</summary>
@@ -64,9 +66,8 @@ public sealed class GlobalTypingTranslator : IDisposable
         Mode = mode;
         WeirdStyle = weirdStyle;
 
-        // "Off" means off: the keyboard hook is not even installed.
-        if (mode != TypingMode.Off)
-            InstallHook();
+        // No hook yet: it is there only while the converter is switched on. Every key on the PC waits for a hook, and this one
+        // answers on the interface thread, so while it sat installed any busy moment here (a song changing) delayed the keyboard.
     }
 
     private void InstallHook()
@@ -100,14 +101,7 @@ public sealed class GlobalTypingTranslator : IDisposable
         Mode = mode;
 
         if (mode == TypingMode.Off)
-        {
             SetEnabled(false);
-            RemoveHook();
-        }
-        else
-        {
-            InstallHook();
-        }
 
         ModeChanged?.Invoke(mode);
     }
@@ -129,6 +123,16 @@ public sealed class GlobalTypingTranslator : IDisposable
         ClearWord();
 
         Enabled = enabled;
+
+        if (enabled)
+            InstallHook();
+        else
+            RemoveHook();
+
+        // Windows refused the hook: it is not on, whatever was asked.
+        if (enabled && hookHandle == IntPtr.Zero)
+            Enabled = false;
+
         EnabledChanged?.Invoke(Enabled);
     }
 
@@ -416,6 +420,7 @@ public sealed class GlobalTypingTranslator : IDisposable
             return;
 
         Enabled = false;
+        RemoveHook();
         EnabledChanged?.Invoke(false);
     }
 

@@ -48,6 +48,9 @@ internal sealed class TubeVideo
     public string? Error { get; set; }
     public int Attempts { get; set; }
 
+    // Queued by the app itself (a feed, a source, "keep it while I watch"): such saving stops at the size limit.
+    public bool Auto { get; set; }
+
     // Live state, not saved.
     [JsonIgnore] public double Progress { get; set; }
     [JsonIgnore] public string Speed { get; set; } = "";
@@ -275,7 +278,7 @@ internal sealed class TubeData
 
 internal sealed class TubeLibrary
 {
-    private const int MaxWorkers = 3;
+    private const int MaxWorkers = 5;
     private const long MinFreeBytes = 2L * 1024 * 1024 * 1024;
 
     public static string DataFolder { get; set; } = Path.Combine(
@@ -343,6 +346,7 @@ internal sealed class TubeLibrary
         Load();
         NetworkLimiter.LimitMbps = data.Settings.UnfocusedLimitMbps;
         NetworkLimiter.PauseInFullscreen = data.Settings.PauseDownloadsInGames;
+        NetworkLimiter.OwnLimitKb = data.Settings.RateKb;
     }
 
     // ---- persistence ----
@@ -363,6 +367,7 @@ internal sealed class TubeLibrary
         }
 
         seen = new HashSet<string>(data.Seen);
+        HashSet<TubeVideo> interrupted = new();
 
         foreach (TubeVideo v in data.Videos)
         {
@@ -370,7 +375,10 @@ internal sealed class TubeLibrary
 
             // Interrupted downloads resume (yt-dlp continues the .part file).
             if (v.State == VideoState.Downloading)
+            {
                 v.State = VideoState.Queued;
+                interrupted.Add(v);
+            }
 
             // The user deleted the file by hand: forget it.
             if (v.State == VideoState.Done &&
@@ -382,6 +390,39 @@ internal sealed class TubeLibrary
         }
 
         data.Videos.RemoveAll(v => v.State == VideoState.None);
+        TrimBacklog(interrupted);
+    }
+
+    // Until 1.0.5 every look at the feeds added to the queue however much was still waiting, so hundreds piled up and the
+    // connection was busy for days. Nobody queues that many by hand: what one look brings stays, the rest goes (it is still
+    // "seen", so it does not come back). The file as it was is kept beside the new one.
+    private void TrimBacklog(HashSet<TubeVideo> interrupted)
+    {
+        List<TubeVideo> waiting = data.Videos.Where(v => v.State == VideoState.Queued && v.SourceId == null && !v.Auto).ToList();
+
+        if (waiting.Count <= 100)
+            return;
+
+        try
+        {
+            File.Copy(FilePath, Path.Combine(DataFolder, "library.before-trim.json"));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // One is there already.
+        }
+
+        HashSet<TubeVideo> stay = waiting.OrderByDescending(v => v.Added).Take(data.Settings.RecommendedToSave + data.Settings.SubscriptionsToSave).ToHashSet();
+        HashSet<TubeVideo> go = waiting.Where(v => !stay.Contains(v)).ToHashSet();
+
+        foreach (TubeVideo v in stay)
+            v.Auto = true;
+
+        data.Videos.RemoveAll(go.Contains);
+
+        // (those that were started leave half-saved pieces behind)
+        foreach (TubeVideo v in go.Where(v => v.Attempts > 0 || interrupted.Contains(v)))
+            DeletePieces(v.Id);
     }
 
     private void Save()
@@ -562,12 +603,6 @@ internal sealed class TubeLibrary
             return true;
         }
 
-        if (StorageFull)
-        {
-            reason = "The offline library is full";
-            return true;
-        }
-
         if (LowDisk)
         {
             reason = "There is little free disk space";
@@ -598,7 +633,7 @@ internal sealed class TubeLibrary
     public static Action<string>? Trace { get; set; }
 
     /// <summary>Adds the video to the library (queued for download).</summary>
-    public TubeVideo Enqueue(TubeVideo video, bool priority = false)
+    public TubeVideo Enqueue(TubeVideo video, bool priority = false, bool auto = false)
     {
         if (Trace != null)
         {
@@ -618,6 +653,9 @@ internal sealed class TubeLibrary
                 video = existing;
             else
                 data.Videos.Add(video);
+
+            // (asked for by hand it is yours, also when the app had queued it itself)
+            video.Auto = auto && (existing == null || video.Auto);
 
             if (video.State is VideoState.None or VideoState.Failed)
             {
@@ -1426,9 +1464,21 @@ internal sealed class TubeLibrary
         Changed();
     }
 
-    // Queues the first few new videos of a feed for offline viewing.
+    // Queues the first few new videos of a feed for offline viewing: only while there is room, and never more waiting
+    // than one look at both feeds brings.
     private void SaveFromFeed(List<VideoInfo> videos, int count)
     {
+        EnforceCap();
+
+        if (StorageFull)
+            return;
+
+        lock (gate)
+        {
+            int waiting = data.Videos.Count(v => v.Auto && v.SourceId == null && v.State is VideoState.Queued or VideoState.Downloading);
+            count = Math.Min(count, Settings.RecommendedToSave + Settings.SubscriptionsToSave - waiting);
+        }
+
         int saved = 0;
 
         foreach (VideoInfo info in videos)
@@ -1449,7 +1499,7 @@ internal sealed class TubeLibrary
             if (!isNew)
                 continue;
 
-            Enqueue(TubeVideo.From(info));
+            Enqueue(TubeVideo.From(info), auto: true);
             saved++;
         }
     }
@@ -1464,6 +1514,7 @@ internal sealed class TubeLibrary
     {
         NetworkLimiter.LimitMbps = Settings.UnfocusedLimitMbps;
         NetworkLimiter.PauseInFullscreen = Settings.PauseDownloadsInGames;
+        NetworkLimiter.OwnLimitKb = Settings.RateKb;
         TubeTheme.Apply(Settings);
 
         Changed();
@@ -1528,8 +1579,8 @@ internal sealed class TubeLibrary
 
     private TubeVideo? TakeNext()
     {
-        if (StorageFull)
-            return null;
+        // The size limit is looked at before a download, not only after one (every start used to save more, however full).
+        EnforceCap();
 
         // Never fill the disk completely.
         LowDisk = FreeSpace(VideoFolder) < MinFreeBytes;
@@ -1540,7 +1591,8 @@ internal sealed class TubeLibrary
         lock (gate)
         {
             TubeVideo? next = data.Videos
-                .Where(v => v.State == VideoState.Queued && v.RetryAt <= DateTime.Now)
+                // (full: only what was asked for by hand still saves)
+                .Where(v => v.State == VideoState.Queued && v.RetryAt <= DateTime.Now && !(StorageFull && v.Auto))
                 .OrderBy(v => v.Order)
                 .FirstOrDefault();
 
@@ -1599,7 +1651,7 @@ internal sealed class TubeLibrary
             await ThumbCache.EnsureAsync(video.Id);
 
             string file = await YtDlp.DownloadAsync(
-                video.Id, VideoFolder, Settings.Quality, Settings.RateKb,
+                video.Id, VideoFolder, Settings.Quality, Settings.Parallel,
                 p =>
                 {
                     video.Progress = p.Percent;
@@ -1842,7 +1894,7 @@ internal sealed class TubeLibrary
                 if (video.Channel.Length == 0 && source.Kind == "channel")
                     video.Channel = source.Title;
 
-                Enqueue(video);
+                Enqueue(video, auto: true);
                 added++;
             }
 

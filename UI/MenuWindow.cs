@@ -57,7 +57,8 @@ internal abstract class MenuWindow : Form
             // The content scrolls inside Body (on a small screen the window shrinks to fit); the button bar stays put below it.
             Rectangle area = Screen.FromPoint(Cursor.Position).WorkingArea;
             ClientSize = new Size(Math.Min(design.Width, Math.Max(300, area.Width - 60)), Math.Min(design.Height, Math.Max(240, area.Height - 100)));
-            Body = new Panel { Dock = DockStyle.Fill, AutoScroll = true, AutoScrollMinSize = new Size(design.Width, design.Height - FooterHeight) };
+            // (no minimum width: when the upright scrollbar appeared, a full-width minimum pushed the right edge out of view)
+            Body = new SteadyPanel { Dock = DockStyle.Fill, AutoScroll = true, AutoScrollMinSize = new Size(0, design.Height - FooterHeight) };
             Controls.Add(Body);
         }
         else
@@ -79,6 +80,9 @@ internal abstract class MenuWindow : Form
         ForeColor = MenuSkin.Text;
         Font = MenuSkin.Font(9f);
         Invalidate(true);
+
+        if (Body != null)
+            DarkScroll.Apply(Body);
     }
 
     private void OnThemeChanged()
@@ -192,6 +196,67 @@ internal abstract class MenuWindow : Form
 
     /// <summary>A long path shortened from the left so its end (the part that matters) shows.</summary>
     public static string Shorten(string path, int max = 38) => path.Length > max ? "..." + path[^(max - 3)..] : path;
+}
+
+// ======================================================
+// A SCROLLING PANEL THAT STAYS WHERE YOU LEFT IT. Windows Forms scrolls to whatever takes the focus, so coming back to a
+// window (from the desktop, from a list that closed) jumped to the top, as if it had been loaded again. Only the Tab key
+// scrolls to what it moves to.
+// ======================================================
+
+internal sealed class SteadyPanel : Panel
+{
+    protected override Point ScrollToControl(Control activeControl) =>
+        GetKeyState(0x09 /* Tab */) < 0 ? base.ScrollToControl(activeControl) : DisplayRectangle.Location;
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        DarkScroll.Apply(this);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern short GetKeyState(int key);
+}
+
+// The bars of a scrolling panel in the menu's colours (dark when the theme is dark) instead of Windows' white ones.
+//   DarkScroll.Apply(panel);   (again when the theme changes)
+internal static class DarkScroll
+{
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
+    private static extern int SetWindowTheme(IntPtr handle, string appName, string? idList);
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#135")]
+    private static extern int SetPreferredAppMode(int mode);
+
+    [System.Runtime.InteropServices.DllImport("uxtheme.dll", EntryPoint = "#136")]
+    private static extern void FlushMenuThemes();
+
+    private static int mode = -1;
+
+    public static void Apply(Control control)
+    {
+        if (!control.IsHandleCreated)
+            return;
+
+        bool dark = MenuSkin.Back.GetBrightness() < 0.5f;
+
+        // (Windows draws the dark bars only for a program that has said it allows them: 2 = dark, 0 = as the system)
+        if (mode != (dark ? 2 : 0))
+        {
+            mode = dark ? 2 : 0;
+
+            try
+            {
+                SetPreferredAppMode(mode);
+                FlushMenuThemes();
+            }
+            catch (Exception ex) when (ex is EntryPointNotFoundException or DllNotFoundException)
+            {
+            }
+        }
+
+        SetWindowTheme(control.Handle, dark ? "DarkMode_Explorer" : "Explorer", null);
+    }
 }
 
 // ======================================================

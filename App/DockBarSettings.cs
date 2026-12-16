@@ -55,6 +55,9 @@ public sealed class DockBarSettings
     /// and how much of the hidden bar stays in sight (pixels, 0 = nothing).</summary>
     public int Reveal { get; set; } = 14;
     public int HideDelay { get; set; } = 600;
+
+    /// <summary>How long the mouse must stay near the edge before a hidden bar comes (ms; 0 = at once).</summary>
+    public int OpenDelay { get; set; }
     public int Peek { get; set; } = 2;
 
     /// <summary>What happens with other windows (not when the bar hides itself or floats): "space" = it keeps its own strip of the

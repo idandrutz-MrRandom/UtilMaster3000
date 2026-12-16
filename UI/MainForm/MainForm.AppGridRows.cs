@@ -50,8 +50,8 @@ public sealed partial class MainForm
         static string Id(MenuEntry e) => "row:" + Regex.Replace(e.Label.Replace("...", ""), @"(\s*\(.*\)|: (ON|OFF|LISTENING)\b.*)$", "");
 
         IEnumerable<(MenuEntry Entry, Color Tint)> rows =
-            BuildToolsPage().Where(e => e.run != null && !Regex.IsMatch(e.Label, "^(App menu|UtilTube|UtilMusic|Pick colour)")).Select(e => (e, teal))
-                .Concat(BuildCapturePage().Where(e => e.run != null && Regex.IsMatch(e.Label, @"^(Screenshot: window|Record full screen|Record area → GIF|Open (screenshots|recordings) folder)")).Select(e => (e, red)))
+            BuildToolsPage().Where(e => e.run != null && !Regex.IsMatch(e.Label, "^(App menu|UtilTube|UtilMusic|Pick colour|Desktop background)")).Select(e => (e, teal))
+                .Concat(BuildCapturePage().Where(e => e.run != null && Regex.IsMatch(e.Label, @"^(Screenshot: window|Record full screen|Record area → GIF|Open (screenshots|recordings) folder|Show the newest)")).Select(e => (e, red)))
                 .Concat((pages.TryGetValue("Windows", out List<MenuEntry>? windows) ? windows : new List<MenuEntry>()).Where(e => e.run != null && e.command != "back").Select(e => (e, blue)))
                 .Concat(fullMainEntries.Where(e => e.targetPage is "Guide" or "Learn" or "About" or "Tools").Select(e => (e, slate)));
 

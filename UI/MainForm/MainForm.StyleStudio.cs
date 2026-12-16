@@ -626,6 +626,13 @@ public sealed partial class MainForm
                 v => S.AnimationSpeedPercent = speeds[Math.Clamp(v, 0, speeds.Length - 1)],
                 v => names[Math.Clamp(v, 0, names.Length - 1)]);
 
+            int[] rates = MenuFpsChoices;
+
+            Slider("Menu frame rate", 0, rates.Length - 1, 1,
+                () => Array.IndexOf(rates, owner.MenuFpsValue()),
+                v => S.MenuFps = rates[Math.Clamp(v, 0, rates.Length - 1)],
+                v => Math.Clamp(v, 0, rates.Length - 1) is int n && rates[n] == 0 ? "screen" : rates[Math.Clamp(v, 0, rates.Length - 1)] + " FPS");
+
             ChoiceRow("Slide-out side", new[] { "Automatic", "Right", "Left" },
                 () => S.FlyoutSide, v => S.FlyoutSide = v);
 

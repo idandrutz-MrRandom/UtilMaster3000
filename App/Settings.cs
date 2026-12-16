@@ -69,6 +69,13 @@ internal sealed class AppSettings
     // The card with what is playing (media keys, and the desktop bar).
     public MediaCardSettings MediaCard { get; set; } = new();
 
+    // Folders of apps on the desktop.
+    public DesktopGroupSettings DesktopGroups { get; set; } = new();
+
+    // The living background behind the desktop icons.
+    public WallpaperSettings Wallpaper { get; set; } = new();
+
+
     // Click effects, halo, trail and your own mouse pointers.
     public CursorSettings CursorFx { get; set; } = new();
 
@@ -285,10 +292,6 @@ internal sealed class AppSettings
     // The order of the home menu (by row name). Empty = the default order.
     public List<string> MenuOrder { get; set; } = new();
 
-    // Clipboard history: false = left click pastes, right click opens a
-    // picture / video in the player. true = the other way round.
-    public bool ClipboardLeftOpens { get; set; }
-
     public int VaultAutoLockMinutes { get; set; } = 5;
 
     // ---- appearance ----
@@ -312,6 +315,8 @@ internal sealed class AppSettings
     public int CornerRadius { get; set; }
     // How fast the menu slides / fades / highlights. 100 = normal, 0 = no animation.
     public int AnimationSpeedPercent { get; set; } = 100;
+    // Pictures a second for the menu's animations; 0 = as many as the screen shows.
+    public int MenuFps { get; set; }
     public Dictionary<string, SkinImageAsset> ThemeImages { get; set; } = new();
     public SkinImageAsset SharedButtonIcon { get; set; } = new();
     public Dictionary<string, SkinImageAsset> CustomButtonIcons { get; set; } = new();

@@ -39,8 +39,7 @@ public sealed partial class MainForm
         private const int Pad = 12;
         private const int Bar = 6;
 
-        private readonly System.Windows.Forms.Timer anim = new() { Interval = 15 };
-        private readonly System.Diagnostics.Stopwatch clock = new();
+        private readonly FrameTimer anim = new();
 
         private readonly Panel content = new();    // the whole drawer, slides
         private readonly Panel viewport = new();   // clips the rows
@@ -53,7 +52,6 @@ public sealed partial class MainForm
 
         private double progress;
         private int direction = 1;                 // 1 opening, -1 closing
-        private long last;
         private int scroll;
         private int rowsHeight;
         private int dragFrom = -1;
@@ -172,6 +170,8 @@ public sealed partial class MainForm
         {
             row.SetBounds(0, rowsHeight, viewport.Width, LauncherRow.BaseHeight);
             row.MouseWheel += (_, e) => ScrollBy(-e.Delta);
+            row.MouseEnter += (_, _) => anim.Start();     // (it rests once nothing moves)
+            row.MouseLeave += (_, _) => anim.Start();
 
             list.Controls.Add(row);
             Rows.Add(row);
@@ -278,8 +278,6 @@ public sealed partial class MainForm
         public void SlideOut()
         {
             direction = 1;
-            last = 0;
-            clock.Restart();
             Show();
             anim.Start();
         }
@@ -289,16 +287,13 @@ public sealed partial class MainForm
         {
             direction = -1;
             afterClose = done;
-            last = clock.ElapsedMilliseconds;
-            clock.Start();
             anim.Start();
         }
 
         private void Step()
         {
-            long now = clock.ElapsedMilliseconds;
-            double dt = Math.Max(1, now - last) / 1000.0;
-            last = now;
+            double dt = anim.Elapsed / 1000.0;
+            double was = progress;
 
             progress = Math.Clamp(progress + direction * dt / (direction > 0 ? 0.12 : 0.09), 0, 1);
 
@@ -306,10 +301,13 @@ public sealed partial class MainForm
                 ? 1 - Math.Pow(1 - progress, 3)
                 : Math.Pow(progress, 2);
 
-            PlaceContent((int)Math.Round(fullWidth * eased));
+            if (progress != was)
+                PlaceContent((int)Math.Round(fullWidth * eased));
+
+            bool busy = progress != was;
 
             foreach (LauncherRow row in Rows)
-                row.Step(dt);
+                busy |= row.Step(dt);
 
             if (direction < 0 && progress <= 0)
             {
@@ -318,6 +316,8 @@ public sealed partial class MainForm
                 Close();
                 done?.Invoke();
             }
+            else if (!busy)
+                anim.Stop();
         }
 
         protected override void Dispose(bool disposing)
@@ -647,8 +647,11 @@ public sealed partial class MainForm
             {
                 if (e.Button == MouseButtons.Left)
                 {
-                    CloseFlyout();
-                    ActivateEntry(captured);
+                    // (a row that also takes a double-click stays up until it is known which it was)
+                    if (captured.runDouble == null)
+                        CloseFlyout();
+
+                    ClickEntry(captured);
                 }
                 else if (e.Button == MouseButtons.Right && captured.runAlt != null)
                 {

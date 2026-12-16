@@ -1306,8 +1306,8 @@ internal static class MemoryTrimmer
             GC.WaitForPendingFinalizers();
             GC.Collect();
 
-            using Process self = Process.GetCurrentProcess();
-            EmptyWorkingSet(self.Handle);
+            // The working set is NOT emptied any more: it pushed the whole program (the keyboard and mouse hooks with it) out of
+            // memory, and reading it back in when a song or video changed froze typing and games.
         }
         catch
         {
@@ -1368,7 +1368,6 @@ internal static class MemoryTrimmer
     private static bool trimmedThisBreak;
     private static int quietTicks;
     private static int snapshotTicks;
-    private static int helperTicks;
 
     // The helper programs the app starts (Task Manager counts them under the app): "ffmpeg 2 x 140 MB, yt-dlp 1 x 60 MB".
     private static string Helpers()
@@ -1428,22 +1427,6 @@ internal static class MemoryTrimmer
     }
 
     private static Func<bool>? guardPlaying;
-    private static int playTicks;
-
-    // While a video plays only the working set is handed back (no collection, no compaction: nothing that could make a frame late).
-    // The decoder's idle pages go to Windows' standby list and come back at once if they are needed again.
-    private static void SoftTrim()
-    {
-        try
-        {
-            using Process self = Process.GetCurrentProcess();
-            EmptyWorkingSet(self.Handle);
-        }
-        catch
-        {
-            // Purely an optimisation.
-        }
-    }
 
     private static void GuardTick(Func<bool> busy)
     {
@@ -1470,13 +1453,6 @@ internal static class MemoryTrimmer
                     $"windows {Application.OpenForms.Count}, helpers: {Helpers()}");
             }
 
-            // The yt-dlp helpers hold 60 - 80 MB each while they work: every 30 s their idle pages are handed back.
-            if (++helperTicks >= 6)
-            {
-                helperTicks = 0;
-                TrimHelpers(includeFfmpeg: false);
-            }
-
             bool playingNow = false;
 
             try
@@ -1486,20 +1462,6 @@ internal static class MemoryTrimmer
             catch
             {
                 playingNow = true;
-            }
-
-            // A video is playing: a gentle trim every 30 s (Setup > Video editor > Light video windows turns it off).
-            if (playingNow && WpfLite.Light && !busy())
-            {
-                if (++playTicks >= 3)
-                {
-                    playTicks = 0;
-                    SoftTrim();
-                }
-            }
-            else
-            {
-                playTicks = 0;
             }
 
             if (!away)
@@ -1562,9 +1524,20 @@ internal static class WpfLite
     /// <summary>Set from the settings when the app starts (Setup > Video editor > Light video windows).</summary>
     public static bool Light { get; set; } = true;
 
+    private static bool card;
+
+    /// <summary>A living desktop background fills the screen: that is drawn by the graphics card, whatever "Light" says.</summary>
+    public static void Card(bool needed)
+    {
+        card = needed;
+
+        if (needed)
+            System.Windows.Media.RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.Default;
+    }
+
     public static void Prepare()
     {
-        if (done)
+        if (card || done)
             return;
 
         done = true;

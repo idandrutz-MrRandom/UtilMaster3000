@@ -36,6 +36,7 @@ public sealed partial class MainForm
     private static readonly int[] BorderThicknessChoices = { 1, 2, 3, 4, 5, 6 };
     private static readonly int[] CornerChoices = { 0, 6, 12, 18, 24 };
     private static readonly int[] AnimationSpeedChoices = { 0, 60, 100, 160, 240 };
+    private static readonly int[] MenuFpsChoices = { 0, 30, 60, 120, 144 };
 
     private int framePending;
 
@@ -427,6 +428,12 @@ public sealed partial class MainForm
                 v => v == 0 ? "off" : v < 100 ? "slow" : v == 100 ? "normal" : v < 200 ? "fast" : "very fast",
                 "How quickly the menu slides, fades and highlights. Off shows every change at once."),
 
+            StyleCycle("Menu frame rate", MenuFpsChoices,
+                MenuFpsValue,
+                v => settings.MenuFps = v,
+                v => v == 0 ? $"screen ({UtilMaster3000.Ui.FrameTimer.ScreenRate} FPS)" : v + " FPS",
+                "How many pictures a second the menus' movement is drawn with. Screen: your monitor's refresh rate as set in Windows."),
+
             BackEntry()
         };
 
@@ -667,6 +674,9 @@ public sealed partial class MainForm
 
     private int AnimationSpeedValue() =>
         AnimationSpeedChoices.OrderBy(c => Math.Abs(c - settings.AnimationSpeedPercent)).First();
+
+    private int MenuFpsValue() =>
+        MenuFpsChoices.OrderBy(c => Math.Abs(c - settings.MenuFps)).First();
 
     private int OpacityValue() =>
         OpacityChoices.Contains(settings.LauncherOpacity)
@@ -1296,6 +1306,7 @@ public sealed partial class MainForm
         settings.BackgroundStrength = 40;
         settings.LauncherOpacity = 100;
         settings.AnimationSpeedPercent = 100;
+        settings.MenuFps = 0;
         settings.FlyoutDelayMs = 1000;
         settings.UnfoldDelayMs = 1000;
         settings.FlyoutSide = 0;

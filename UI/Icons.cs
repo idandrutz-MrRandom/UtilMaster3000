@@ -181,8 +181,16 @@ internal static class IconCache
     private static Bitmap? FromShell(string key)
     {
         string[] parts = key.Split(':', 3);
-        int pixels = int.Parse(parts[1]);
-        string path = parts[2];
+
+        // icon only (never a document's preview), a bigger one is fine
+        return Shell(parts[2], int.Parse(parts[1]), 0x4 | 0x1);
+    }
+
+    /// <summary>A file's own preview (a picture, a frame of a video), or its icon where it has none. Call off the UI thread.</summary>
+    public static Bitmap? Thumbnail(string path, int pixels) => Shell(path, pixels, 0x1);
+
+    private static Bitmap? Shell(string path, int pixels, int flags)
+    {
         Guid factoryId = typeof(IShellItemImageFactory).GUID;
 
         if (SHCreateItemFromParsingName(path, IntPtr.Zero, factoryId, out IShellItemImageFactory? factory) != 0 || factory == null)
@@ -190,8 +198,7 @@ internal static class IconCache
 
         try
         {
-            // icon only (never a document's preview), a bigger one is fine
-            if (factory.GetImage(new NativeSize { Width = pixels, Height = pixels }, 0x4 | 0x1, out IntPtr handle) != 0 || handle == IntPtr.Zero)
+            if (factory.GetImage(new NativeSize { Width = pixels, Height = pixels }, flags, out IntPtr handle) != 0 || handle == IntPtr.Zero)
                 return null;
 
             try

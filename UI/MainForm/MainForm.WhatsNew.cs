@@ -16,6 +16,41 @@ public sealed partial class MainForm
     // The tutorial of the current version (shown once after the update that brought it).
     private static readonly Lesson[] WhatsNewItems =
     {
+        new("Make your own effects",
+            "Tools > Desktop background > Your effects > New: load a flipbook sheet like in Roblox, shape it with the sliders and graphs while it plays, " +
+            "and give it to a click, holding, moving, letting go or all the time.", "Tools"),
+
+        new("Play with the desktop",
+            "Tools > Desktop background > Play with it: make the mouse stir water, carry a magnifying glass, paint with light and more, on any background. " +
+            "A double-click on an empty spot can bring the next one, hide the icons or open the app menu.", "Tools"),
+
+        new("Much less background downloading",
+            "UtilTube no longer lets the list of videos to save grow and grow, and saves nothing by itself while the library is over its size limit. " +
+            "UtilTube > Settings also caps the speed while you are in another program.", "Tools"),
+
+        new("Desktop background",
+            "Tools > Desktop background puts something alive behind your icons: a drawn scene, or your own video, pictures, GIF or a folder of them. " +
+            "It can change while you are away, and it stands still while a game or a maximised window covers the desktop.", "Tools"),
+
+        new("Wallpaper Engine items",
+            "Tools > Desktop background > Steam Workshop link: paste a Wallpaper Engine item's link, press Subscribe in Steam, and its video or picture shows behind your icons. Needs Steam with Wallpaper Engine on your account.", "Tools"),
+
+        new("Smoother menus",
+            "The menus' animations are now drawn at your screen's refresh rate (up to about 64 pictures a second before). Style > Layout > Menu frame rate can hold them to less.", "StyleLayout"),
+
+        new("Drag into and out of desktop groups",
+            "Drag desktop icons onto a group's tile to put them in. Open a group and drag one out to put it on the desktop, apps added from the list included.", "Groups"),
+
+        new("One download limit for everything",
+            "UtilTube > Settings > Download speed limit now holds all downloads together: one gets all of it, five share it. Up to 5 videos can be saved at once.", "Tools"),
+
+        new("App menu presets",
+            "In the app menu click the cog: Preset switches the whole look at once (Standard, Compact, Big icons, Minimal, Glass, Launchpad, Plain and quick), " +
+            "and you can save your own look under a name and delete it again. Your favourites, order, names and hidden tools stay as they are.", "Tools"),
+
+        new("Songs ready before you need them",
+            "In a UtilTube playlist the two songs ahead and the two behind are got ready while you listen, so going on or back starts at once; the rest are let go.", "Tools"),
+
         new("App menu",
             "Ctrl + Alt + A (or Tools > App menu) opens a full-screen menu like a launcher's app screen, with the program's tools and your installed apps (tabs All, Apps, Tools, Favourites). Click an icon to open it, or just type to search; the wheel glides through the icons, and typing util lists all the program's tools; the cog sets how see-through the background is (what is behind keeps moving) and how it fades away; it stays ready so it appears at once. Typing searches like the small menu: sums, files, windows, settings. " +
             "Right-click an icon to put it in the favourites bar, hide it, rename it or give it your own picture; drag icons to reorder them. " +
@@ -61,6 +96,12 @@ public sealed partial class MainForm
 
         new("Administrator without asking",
             "Setup > Administrator, don't ask again: one Yes to Windows and the app starts as administrator from then on without asking. It lowers your protection a little, so read the row before turning it on.", "Setup"),
+
+        new("Find your captures",
+            "Capture > Show the newest screenshot or recording opens its folder with the file marked. In the clipboard history a click pastes, a double-click opens, a right-click shows the file where it is.", "Capture"),
+
+        new("Desktop groups",
+            "An open group works like a phone's folder: drag icons to order them, or out onto the desktop. Ctrl + Shift + G over a group ungroups it. Select icons on the desktop and press Ctrl + G, or use Tools > Desktop groups > New group: tick some apps and a folder appears on the desktop. Click it to open it, drag it to move it, drop files on it, right-click for more.", "Tools"),
 
         new("Change the shortcuts",
             "Setup > Shortcuts lists every shortcut, including the new one for the app menu. Click a row and press the keys you want.", "Shortcuts")

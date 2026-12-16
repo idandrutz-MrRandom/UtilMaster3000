@@ -57,7 +57,7 @@ internal sealed class AppGridWindow : Form
     private Bitmap? screenShot;
     private Bitmap? backdrop, baseLayer;        // baseLayer: the part of the background that does not depend on the screen
     private string baseKey = "";
-    private readonly System.Windows.Forms.Timer fade = new() { Interval = 10 };
+    private readonly FrameTimer fade = new();
     private readonly System.Diagnostics.Stopwatch fadeClock = new();
     private bool leaving, closingForReal, built;
     private readonly bool photograph;
@@ -537,6 +537,7 @@ internal sealed class AppGridWindow : Form
         grid.IconSize = Math.Clamp(look.IconSize, 32, 128);
         grid.ShowLabels = look.Labels;
         grid.Smooth = look.Smooth;
+        grid.SoftText = dock.SoftText = Live;
         grid.ScrollStep = look.ScrollStep;
         dock.IconSize = Math.Clamp(look.IconSize * 2 / 3, 28, 72);
         tabs.Font = MenuSkin.Font(9.5f);
@@ -1018,13 +1019,27 @@ internal sealed class AppGridWindow : Form
 
     private void ShowSettings()
     {
-        using AppGridSettingsWindow window = new(look, () =>
-        {
-            save();
-            Apply();
-        });
+        Point? at = null;
+        bool again = true;
 
-        Modal(() => window.ShowDialog(this));
+        while (again)
+        {
+            using AppGridSettingsWindow window = new(look, () =>
+            {
+                save();
+                Apply();
+            });
+
+            if (at is Point place)
+            {
+                window.StartPosition = FormStartPosition.Manual;
+                window.Location = place;
+            }
+
+            Modal(() => window.ShowDialog(this));
+            again = window.Again;
+            at = window.Location;
+        }
     }
 
     // While a dialog is in front the menu must not close itself for having lost the focus.
@@ -1281,6 +1296,20 @@ internal sealed class MenuShade : Form
     private readonly Action<Graphics> paint;
     private readonly Action<string, MouseEventArgs, Point> mouse;
 
+    /// <summary>Files dropped on it (the drop's handle).</summary>
+    public Action<IntPtr>? Dropped { get; set; }
+
+    protected override void WndProc(ref Message m)
+    {
+        if (m.Msg == 0x0233 && Dropped != null)
+        {
+            Dropped(m.WParam);
+            return;
+        }
+
+        base.WndProc(ref m);
+    }
+
     public MenuShade(Action<Graphics> paint, Action<string, MouseEventArgs, Point> mouse)
     {
         this.paint = paint;
@@ -1405,9 +1434,61 @@ internal sealed class AppGridSettingsWindow : MenuWindow
     private static readonly string[] Docks = { "left", "right", "bottom", "off" };
     private static readonly string[] Backs = { "desktop", "theme", "picture" };
 
-    public AppGridSettingsWindow(AppGridSettings look, Action changed) : base("App menu look", new Size(460, 720))
+    /// <summary>A preset was picked, saved or deleted: the window is opened again with every row showing it.</summary>
+    public bool Again { get; private set; }
+
+    public AppGridSettingsWindow(AppGridSettings look, Action changed) : base("App menu look", new Size(580, 800))     // (wide enough for its longest row)
     {
         TopMost = true;
+
+        List<AppGridPreset> presets = AppGridPreset.BuiltIn().Concat(look.Presets).ToList();
+        int now = presets.FindLastIndex(p => p.Matches(look));
+        List<string> names = presets.Select(p => p.Name).ToList();
+
+        if (now < 0)
+            names.Add("Your own mix");
+
+        void Reopen()
+        {
+            Again = true;
+            DialogResult = DialogResult.OK;
+        }
+
+        Rows.Drop("Preset", names, now < 0 ? names.Count - 1 : now, i =>
+        {
+            if (i >= presets.Count)
+                return;
+
+            presets[i].ApplyTo(look);
+            changed();
+            BeginInvoke(new Action(Reopen));    // (not from inside the list's own event)
+        });
+
+        Rows.Row("", Secondary("Save this look as a preset...", () =>
+        {
+            using AppNameWindow ask = new(now >= AppGridPreset.BuiltIn().Length ? presets[now].Name : "My look", "Save preset");
+
+            if (ask.ShowDialog(this) != DialogResult.OK || ask.Value.Length == 0)
+                return;
+
+            // (a ready-made look keeps its name: yours is told apart from it)
+            string name = AppGridPreset.BuiltIn().Any(p => p.Name.Equals(ask.Value, StringComparison.OrdinalIgnoreCase)) ? ask.Value + " (mine)" : ask.Value;
+            look.Presets.RemoveAll(p => p.Name.Equals(name, StringComparison.OrdinalIgnoreCase));
+            look.Presets.Add(AppGridPreset.Of(look, name));
+            changed();
+            Reopen();
+        }), 40);
+
+        if (now >= AppGridPreset.BuiltIn().Length)
+        {
+            string mine = presets[now].Name;
+            Rows.Row("", Secondary($"Delete the preset \"{mine}\"", () =>
+            {
+                look.Presets.RemoveAll(p => p.Name == mine);
+                changed();
+                Reopen();
+            }), 40);
+        }
 
         Rows.Drop("Icons across", new[] { "4", "5", "6", "7", "8" }, Math.Clamp(look.Columns - 4, 0, 4), i => { look.Columns = i + 4; changed(); });
         Rows.Drop("Icon size", new[] { "small", "medium", "large", "very large" }, Math.Max(0, Array.IndexOf(Sizes, look.IconSize)), i => { look.IconSize = Sizes[i]; changed(); });

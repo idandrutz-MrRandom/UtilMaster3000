@@ -289,7 +289,7 @@ internal sealed partial class MusicWindow : Form
             dirty = 1;
         }
 
-        MusicPlayer.Instance.Play(Shown, ready[random ? new Random().Next(ready.Count) : 0]);
+        MusicPlayer.Instance.Play(Shown, ready[random ? Shuffler.Below(ready.Count) : 0]);
     }
 
     private void PlaySong(Song song)
@@ -655,7 +655,7 @@ internal sealed class RowList<T> : Control where T : class
     private List<T> items = new();
     private double offset, target;
     private int hover = -1;
-    private readonly System.Windows.Forms.Timer glide = new() { Interval = 10 };
+    private readonly FrameTimer glide = new();
 
     public int RowHeight { get; set; } = 54;
     public string Empty { get; set; } = "";
@@ -671,7 +671,7 @@ internal sealed class RowList<T> : Control where T : class
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
         glide.Tick += (_, _) =>
         {
-            offset += (target - offset) * 0.18;
+            offset += (target - offset) * glide.Ease(0.18f);
 
             if (Math.Abs(target - offset) < 0.6)
             {

@@ -134,7 +134,9 @@ public sealed partial class MainForm
 
         printScreen = new PrintScreenHook
         {
-            IsEnabled = id => id == "clipboard"
+            IsEnabled = id => id is "group-make" or "group-split"
+                ? DesktopSelection.InFront              // (anywhere else the keys belong to that program)
+                : id == "clipboard"
                 ? settings.ClipboardWinV
                 : id == "autoclick"
                     ? settings.AcHotkeyOn && AutoClickKeyActs
@@ -236,6 +238,15 @@ public sealed partial class MainForm
 
             case "cursor-fx":
                 ToggleCursorEffects();
+                break;
+
+            case "group-make":
+                GroupSelectedIcons();
+                break;
+
+            case "group-split":
+                if (!Groups.UngroupAt(Cursor.Position))
+                    Toast("Point at a group's tile to ungroup it", OffColor);
                 break;
 
             case "rec-mic":
@@ -637,6 +648,8 @@ public sealed partial class MainForm
                 RefreshPage();
             }));
 
+        list.Add(Act("\uE838", "Show the newest screenshot or recording", ShowNewestCapture));
+
         list.Add(Act("", "Open screenshots folder",
             () => OpenFolder(PicturesFolder)));
 
@@ -658,6 +671,24 @@ public sealed partial class MainForm
 
     private int FpsValue() =>
         FpsChoices.Contains(settings.RecordingFps) ? settings.RecordingFps : 30;
+
+    // The latest file of the two capture folders, marked in its folder.
+    private void ShowNewestCapture()
+    {
+        if (Newest(PicturesFolder, VideosFolder) is string file)
+            ShowInFolder(file);
+        else
+            Toast(settings.ScreenshotMode == 0
+                ? "Nothing saved yet: screenshots only go to the clipboard (Capture > Screenshots go to)"
+                : "Nothing saved yet", OffColor);
+    }
+
+    private static string? Newest(params string[] folders) => folders
+        .Where(Directory.Exists)
+        .SelectMany(f => new DirectoryInfo(f).EnumerateFiles())
+        .Where(f => LocalMedia.IsImageFile(f.Name) || LocalMedia.IsVideoFile(f.Name))
+        .OrderByDescending(f => f.LastWriteTimeUtc)
+        .FirstOrDefault()?.FullName;
 
     private void OpenFolder(string folder)
     {

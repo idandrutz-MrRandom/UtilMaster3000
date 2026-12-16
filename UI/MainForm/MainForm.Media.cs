@@ -33,7 +33,8 @@ public sealed partial class MainForm
                     {
                         heardAt = -1000;
 
-                        if (dockBar is { IsDisposed: false })
+                        // (a bar that is out of sight, over a full-screen game, has nothing to redraw: it catches up when it shows)
+                        if (dockBar is { IsDisposed: false, Visible: true })
                             dockBar.Refill();
                     }));
                 }
@@ -89,9 +90,10 @@ public sealed partial class MainForm
         if (SystemMedia.Now is not NowMedia now)
             return null;
 
-        string? process = AppVolume.ProcessOf(now.App);
+        // (the interface thread only reads what was found before: the hooks for keys and mouse wait on it)
+        string? process = AppVolume.ProcessOfSoon(now.App);
         string where = AppVolume.NameOf(process, now.App);
-        (float Level, bool Muted)? volume = process == null ? null : AppVolume.Get(process);
+        (float Level, bool Muted)? volume = process == null ? null : AppVolume.GetSoon(process);
 
         return new MediaState(now.Title, now.Artist.Length > 0 ? now.Artist : where, where, now.Playing,
             now.At.TotalSeconds, now.Length.TotalSeconds, now.Art, volume?.Level, volume?.Muted ?? false)
@@ -111,7 +113,7 @@ public sealed partial class MainForm
         if (PlayingElsewhere() is not Playing other)
             return null;
 
-        (float Level, bool Muted)? volume = AppVolume.Get(other.Process);
+        (float Level, bool Muted)? volume = AppVolume.GetSoon(other.Process);
         int dash = other.Process == "spotify" ? other.Title.IndexOf(" - ", StringComparison.Ordinal) : -1;
         string title = dash > 0 ? other.Title[(dash + 3)..] : other.Title;
         string artist = dash > 0 ? other.Title[..dash] : other.Where;
@@ -354,12 +356,20 @@ public sealed partial class MainForm
 
     // What the window titles of the usual players say is on (looked at every 2 seconds): Spotify, VLC, and YouTube, Twitch or
     // Netflix in a browser (the tab in front of each browser window).
+    // (the looking goes through every window and process: done away from the interface thread, which the key and mouse hooks wait on)
     private Playing? PlayingElsewhere()
     {
         if (Environment.TickCount64 - playingChecked < 2000)
             return lastPlaying;
 
         playingChecked = Environment.TickCount64;
+        Quietly.Run(() => lastPlaying = LookForPlaying());
+
+        return lastPlaying;
+    }
+
+    private static Playing? LookForPlaying()
+    {
         Playing? found = null;
 
         foreach (WindowInfo window in WindowList.GetOpenWindows())
@@ -403,6 +413,6 @@ public sealed partial class MainForm
                 break;
         }
 
-        return lastPlaying = found;
+        return found;
     }
 }

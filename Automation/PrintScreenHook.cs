@@ -59,7 +59,9 @@ internal static class ShortcutCatalog
         new("typing-mode", "Typing converter: next mode", 0, 0),
         new("bar-toggle", "Desktop bar: show / hide", Ctrl | Alt, 0x42),
         new("cursor-fx", "Cursor effects: on / off", 0, 0),
-        new("rec-mic", "Recording: microphone on / off", 0, 0)
+        new("rec-mic", "Recording: microphone on / off", 0, 0),
+        new("group-make", "Desktop group from the selected icons (on the desktop)", Ctrl, 0x47),
+        new("group-split", "Desktop group: ungroup the one under the mouse", Ctrl | Shift, 0x47)
     };
 
     public static ShortcutBinding Get(AppSettings settings, Info info) =>
@@ -153,21 +155,48 @@ internal sealed class PrintScreenHook : IDisposable
     /// <summary>Raised from inside the hook: handlers must return quickly.</summary>
     public event Action<string>? Triggered;
 
+    // The hook lives on its own thread with its own message loop: a low-level hook is called on the thread that made it, and the
+    // keyboard waits for the answer, so on the interface thread any busy moment there (a song changing, say) delayed every key.
+    private readonly System.Threading.Thread thread;
+    private readonly System.Threading.ManualResetEventSlim ready = new(false);
+    private uint threadId;
+
     public PrintScreenHook()
     {
         callback = HookCallback;
 
-        hook = SetWindowsHookEx(
-            WH_KEYBOARD_LL, callback, GetModuleHandle(null), 0);
+        thread = new System.Threading.Thread(HookLoop) { IsBackground = true, Name = "Keyboard hook", Priority = System.Threading.ThreadPriority.AboveNormal };
+        thread.Start();
+        ready.Wait(2000);
+    }
+
+    private void HookLoop()
+    {
+        threadId = GetCurrentThreadId();
+        hook = SetWindowsHookEx(WH_KEYBOARD_LL, callback, GetModuleHandle(null), 0);
+        ready.Set();
+
+        while (GetMessage(out _, IntPtr.Zero, 0, 0) > 0)
+        {
+            // (nothing to dispatch: the system calls the hook while this waits)
+        }
+
+        if (hook != IntPtr.Zero)
+            UnhookWindowsHookEx(hook);
+
+        hook = IntPtr.Zero;
     }
 
     /// <summary>Binds an action; a key of 0 removes it.</summary>
     public void Set(string id, uint mods, int key)
     {
-        if (key == 0)
-            bindings.Remove(id);
-        else
-            bindings[id] = (mods, key);
+        lock (bindings)
+        {
+            if (key == 0)
+                bindings.Remove(id);
+            else
+                bindings[id] = (mods, key);
+        }
     }
 
     /// <summary>
@@ -294,7 +323,12 @@ internal sealed class PrintScreenHook : IDisposable
 
     private string? Match(int vk, uint mods)
     {
-        foreach (KeyValuePair<string, (uint Mods, int Key)> b in bindings)
+        KeyValuePair<string, (uint Mods, int Key)>[] all;
+
+        lock (bindings)
+            all = bindings.ToArray();
+
+        foreach (KeyValuePair<string, (uint Mods, int Key)> b in all)
         {
             if (b.Value.Key == vk && b.Value.Mods == mods &&
                 (IsEnabled?.Invoke(b.Key) ?? true))
@@ -345,14 +379,32 @@ internal sealed class PrintScreenHook : IDisposable
 
     public void Dispose()
     {
-        if (hook != IntPtr.Zero)
-        {
-            UnhookWindowsHookEx(hook);
-            hook = IntPtr.Zero;
-        }
+        if (threadId != 0)
+            PostThreadMessage(threadId, 0x0012 /* WM_QUIT */, UIntPtr.Zero, IntPtr.Zero);
 
+        thread.Join(500);
         GC.KeepAlive(callback);
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct Msg
+    {
+        public IntPtr hwnd;
+        public uint message;
+        public UIntPtr wParam;
+        public IntPtr lParam;
+        public uint time;
+        public int x, y;
+    }
+
+    [DllImport("user32.dll")]
+    private static extern int GetMessage(out Msg message, IntPtr window, uint min, uint max);
+
+    [DllImport("user32.dll")]
+    private static extern bool PostThreadMessage(uint thread, uint message, UIntPtr wParam, IntPtr lParam);
+
+    [DllImport("kernel32.dll")]
+    private static extern uint GetCurrentThreadId();
 
     private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
 

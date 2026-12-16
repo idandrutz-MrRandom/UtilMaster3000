@@ -468,7 +468,15 @@ internal sealed class FlatSlider : Control
         return minimum + (int)Math.Round((value - minimum) / (double)step) * step;
     }
 
-    private const int LabelWidth = 64;
+    // Room for the longest thing it can say ("5 s after the last key"): a fixed width cut the start of long values off.
+    private int LabelWidth
+    {
+        get
+        {
+            int widest = Math.Max(TextRenderer.MeasureText(Format(minimum), Font).Width, TextRenderer.MeasureText(Format(maximum), Font).Width);
+            return Math.Clamp(widest + 18, 70, Math.Max(70, Width / 2));
+        }
+    }
 
     private Rectangle Track => new(8, 0, Math.Max(10, Width - LabelWidth - 16), Height);
 
@@ -493,6 +501,13 @@ internal sealed class FlatSlider : Control
         if (e.Button != MouseButtons.Left)
             return;
 
+        if (LabelArea.Contains(e.Location))
+        {
+            Focus();
+            BeginTyping();
+            return;
+        }
+
         Focus();
         dragging = true;
         Capture = true;
@@ -502,6 +517,8 @@ internal sealed class FlatSlider : Control
     protected override void OnMouseMove(MouseEventArgs e)
     {
         base.OnMouseMove(e);
+
+        Cursor = !dragging && LabelArea.Contains(e.Location) ? Cursors.IBeam : Cursors.Hand;
 
         if (dragging)
             SetFromX(e.X);
@@ -517,6 +534,128 @@ internal sealed class FlatSlider : Control
         dragging = false;
         Capture = false;
         Committed?.Invoke(this, EventArgs.Empty);
+    }
+
+    // ---- typing a number ----
+    // A click on the number (or a double-click anywhere) turns it into a box: type the value as it is written (50, 1.5, 50%), Enter keeps it, Esc leaves it.
+
+    private TextBox? entry;
+
+    private Rectangle LabelArea => new(Width - LabelWidth, 0, LabelWidth, Height);
+
+    private static bool Number(string text, out double number)
+    {
+        int start = 0;
+
+        while (start < text.Length && !char.IsDigit(text[start]) && text[start] != '-' && text[start] != '.')
+            start++;
+
+        int end = start;
+
+        while (end < text.Length && (char.IsDigit(text[end]) || text[end] is '.' or ',' || end == start && text[end] == '-'))
+            end++;
+
+        return double.TryParse(text[start..end].Replace(',', '.'), NumberStyles.Float, CultureInfo.InvariantCulture, out number);
+    }
+
+    /// <summary>The value whose written form is nearest to what was typed (the labels may scale it: 15 can read "1.5 s").</summary>
+    private int FromTyped(string text, out bool ok)
+    {
+        ok = Number(text, out double typed);
+        int best = current;
+        double gap = double.MaxValue;
+
+        for (int v = minimum; ok && v <= maximum; v += step)
+        {
+            if (!Number(Format(v), out double written))
+                continue;
+
+            double away = Math.Abs(written - typed);
+
+            if (away < gap)
+            {
+                gap = away;
+                best = v;
+            }
+        }
+
+        return best;
+    }
+
+    private void BeginTyping()
+    {
+        if (entry != null || !Enabled)
+            return;
+
+        entry = new TextBox
+        {
+            BorderStyle = BorderStyle.None,
+            Font = Font,
+            TextAlign = HorizontalAlignment.Center,
+            BackColor = Theme.Mix(BackColor.A < 255 ? MenuSkin.Back : BackColor, Color.Black, 0.25f),
+            ForeColor = ForeColor,
+            Text = Format(current),
+            Bounds = Rectangle.Inflate(LabelArea, -2, -5)
+        };
+
+        entry.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Enter)
+            {
+                e.SuppressKeyPress = true;
+                EndTyping(keep: true);
+            }
+            else if (e.KeyCode == Keys.Escape)
+            {
+                e.SuppressKeyPress = true;
+                EndTyping(keep: false);
+            }
+        };
+        entry.LostFocus += (_, _) => EndTyping(keep: true);
+        Invalidate();
+
+        Controls.Add(entry);
+        entry.Focus();
+        entry.SelectAll();
+    }
+
+    private void EndTyping(bool keep)
+    {
+        if (entry == null)
+            return;
+
+        TextBox box = entry;
+        entry = null;
+        string text = box.Text;
+        Controls.Remove(box);
+        box.Dispose();
+        Focus();
+        Invalidate();
+
+        if (!keep)
+            return;
+
+        int next = Snap(FromTyped(text, out bool ok));
+
+        if (!ok || next == current)
+            return;
+
+        current = next;
+        Invalidate();
+        ValueChanged?.Invoke(this, EventArgs.Empty);
+        Committed?.Invoke(this, EventArgs.Empty);
+    }
+
+    protected override void OnMouseDoubleClick(MouseEventArgs e)
+    {
+        base.OnMouseDoubleClick(e);
+
+        if (e.Button == MouseButtons.Left)
+        {
+            dragging = false;
+            Capture = false;
+            BeginTyping();
+        }
     }
 
     /// <summary>Mouse wheel over this slider (routed by the window that holds it).</summary>
@@ -582,11 +721,18 @@ internal sealed class FlatSlider : Control
             g.DrawEllipse(ring, thumbX - 10, mid - 10, 20, 20);
         }
 
+        // The number sits in a box (a click on it types a value instead of dragging).
+        Rectangle box = Rectangle.Inflate(LabelArea, -2, -5);
+
+        using (SolidBrush well = new(Theme.Mix(BackColor.A < 255 ? MenuSkin.Back : BackColor, Color.Black, 0.22f)))
+            g.FillRectangle(well, box);
+
+        using (Pen edge = new(Color.FromArgb(Focused || entry != null ? 200 : 90, accent)))
+            g.DrawRectangle(edge, box.X, box.Y, box.Width - 1, box.Height - 1);
+
         TextRenderer.DrawText(
-            g, Format(current), Font,
-            new Rectangle(Width - LabelWidth, 0, LabelWidth, Height),
-            ForeColor,
-            TextFormatFlags.VerticalCenter | TextFormatFlags.Right | TextFormatFlags.NoPadding);
+            g, Format(current), Font, box, ForeColor,
+            TextFormatFlags.VerticalCenter | TextFormatFlags.HorizontalCenter | TextFormatFlags.NoPadding);
     }
 
     protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }

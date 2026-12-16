@@ -23,6 +23,7 @@ public sealed partial class MainForm
         ["Tools"] = "Tools",
         ["Code"] = "Tools > Code mode",
         ["Sticky"] = "Tools > Sticky notes",
+        ["Groups"] = "Tools > Desktop groups",
         ["Editor"] = "Tools > Video editor",
         ["WhatsNew"] = "About > What's new",
         ["Dictation"] = "Tools > Dictation",
@@ -45,8 +46,7 @@ public sealed partial class MainForm
         ["Auto"] = "Tools > Autoclicker",
         ["About"] = "About",
         ["Updates"] = "About > Updates",
-        ["UpdateLog"] = "About > Updates > Update log",
-        ["System"] = "System"
+        ["System"] = "System"       // (not the update log: its rows are text about everything, and came up for any word)
     };
 
     // Other words people use for what a row is called.

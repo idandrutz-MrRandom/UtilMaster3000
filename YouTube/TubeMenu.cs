@@ -120,7 +120,7 @@ internal sealed class TubeMenuRenderer : ToolStripProfessionalRenderer
         int cx = e.ArrowRectangle.X + e.ArrowRectangle.Width / 2;
         int cy = e.ArrowRectangle.Y + e.ArrowRectangle.Height / 2;
 
-        using Pen pen = new(e.Item.Enabled ? TubeTheme.Accent : TubeTheme.Text, 1.6f);
+        using Pen pen = new(e.Item?.Enabled != false ? TubeTheme.Accent : TubeTheme.Text, 1.6f);
         e.Graphics.DrawLines(pen, new[] { new Point(cx - 2, cy - 4), new Point(cx + 2, cy), new Point(cx - 2, cy + 4) });
     }
 }

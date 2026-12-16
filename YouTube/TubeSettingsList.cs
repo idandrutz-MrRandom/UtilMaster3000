@@ -35,10 +35,7 @@ internal sealed class TubeSettingsList : GlassPanel
 
     private readonly List<Item> items = new();
     private readonly GlassPanel inner = new();
-    private readonly System.Windows.Forms.Timer timer = new() { Interval = 16 };
-    private readonly Stopwatch clock = Stopwatch.StartNew();
-
-    private long lastTick;
+    private readonly FrameTimer timer = new();              // (runs only while a row is moving)
     private int laidOutWidth = -1;
 
     private readonly TubeScrollBar scroll = new();
@@ -104,8 +101,16 @@ internal sealed class TubeSettingsList : GlassPanel
 
         if (!item.Header)
         {
-            row.MouseEnter += (_, _) => row.IsActive = true;
-            row.MouseLeave += (_, _) => row.IsActive = false;
+            row.MouseEnter += (_, _) =>
+            {
+                row.IsActive = true;
+                timer.Start();
+            };
+            row.MouseLeave += (_, _) =>
+            {
+                row.IsActive = false;
+                timer.Start();
+            };
 
             row.MouseUp += (_, e) =>
             {
@@ -194,14 +199,16 @@ internal sealed class TubeSettingsList : GlassPanel
 
     private void Step()
     {
-        long now = clock.ElapsedMilliseconds;
-        double dt = Math.Max(1, now - lastTick) / 1000.0;
-        lastTick = now;
+        double dt = timer.Elapsed / 1000.0;
+        bool busy = false;
 
         foreach (Item item in items)
-            item.Row.Step(dt);
+            busy |= item.Row.Step(dt);
 
         Layout_();
+
+        if (!busy)
+            timer.Stop();
     }
 
     protected override void Dispose(bool disposing)

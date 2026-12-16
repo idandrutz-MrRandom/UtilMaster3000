@@ -58,7 +58,8 @@ internal static class SystemMedia
 
         readAt = Environment.TickCount64;
 
-        Task.Run(() =>
+        // At low priority, not on the pool: reading and decoding the cover must never take time from a game.
+        Quietly.Run(() =>
         {
             try
             {

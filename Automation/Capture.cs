@@ -236,18 +236,54 @@ internal sealed class RegionSelector : Form
     public static Rectangle? Select(
         Bitmap screenshot, Rectangle bounds, string hint)
     {
+        IntPtr front = Native.GetForegroundWindow();
         using RegionSelector form = new(screenshot, bounds, hint);
 
-        return form.ShowDialog() == DialogResult.OK
-            ? form.Result
-            : null;
+        bool chosen = form.ShowDialog() == DialogResult.OK;
+        GiveBack(front);
+
+        return chosen ? form.Result : null;
     }
 
+    // Over a game: the game keeps the mouse locked (often to the middle of its window) and keeps the keyboard, so nothing could be
+    // dragged and Esc went to the game. The lock is let go and the focus taken for the choosing, then given back.
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
-        Activate();
+        Cursor.Clip = Rectangle.Empty;
+
+        // (Windows lets only the program in front hand the focus on: its input is joined for that moment)
+        IntPtr front = Native.GetForegroundWindow();
+        uint theirs = front == IntPtr.Zero || front == Handle ? 0 : Native.GetWindowThreadProcessId(front, out _);
+        uint mine = Native.GetCurrentThreadId();
+        bool joined = theirs != 0 && theirs != mine && Native.AttachThreadInput(mine, theirs, true);
+
+        try
+        {
+            Native.SetForegroundWindow(Handle);
+            Activate();
+        }
+        finally
+        {
+            if (joined)
+                Native.AttachThreadInput(mine, theirs, false);
+        }
     }
+
+    private static void GiveBack(IntPtr window)
+    {
+        if (window == IntPtr.Zero || !IsWindowVisible(window))
+            return;
+
+        if (IsIconic(window))           // (a full-screen game steps down to the taskbar when it loses focus)
+            ShowWindow(window, 9 /* SW_RESTORE */);
+
+        Native.SetForegroundWindow(window);
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool IsIconic(IntPtr window);
+    [System.Runtime.InteropServices.DllImport("user32.dll")] private static extern bool ShowWindow(IntPtr window, int how);
 
     private static Rectangle Normalize(Point a, Point b) =>
         Rectangle.FromLTRB(

@@ -295,7 +295,7 @@ public sealed partial class MainForm
                     "A lightweight offline launcher with a typing converter (English letters to Russian, or weird text) and a pile of everyday utilities.")),
 
                 new MenuEntry(0, "", "What's new...", targetPage: "WhatsNew"),
-                new MenuEntry(0, "", $"Updates (version {Updater.Pretty(Updater.Current)})...", targetPage: "Updates"),
+                new MenuEntry(0, "", $"Updates (version {Updater.Pretty(Updater.Current)}{(Updater.IsBeta ? " Beta" : "")})...", targetPage: "Updates"),
 
                 Act("", "Build instructions", () => Say("Build instructions",
                     "Open the project folder in VS Code and run:\n\ndotnet build\n\ndotnet run")),
@@ -334,6 +334,7 @@ public sealed partial class MainForm
             ["Tools"] = BuildToolsPage(),
             ["Code"] = BuildCodePage(),
             ["Sticky"] = BuildStickyPage(),
+            ["Groups"] = BuildGroupsPage(),
             ["Editor"] = BuildVideoEditorPage(),
             ["Dictation"] = BuildDictationPage(),
             ["WhatsNew"] = BuildWhatsNewPage(),
@@ -604,6 +605,12 @@ public sealed partial class MainForm
             new MenuEntry(0, "", "Macros", targetPage: "Macros"),
             new MenuEntry(0, "", $"Code mode: {OnOff(codeMode.Live)}...", targetPage: "Code"),
             new MenuEntry(0, "", "Sticky notes...", targetPage: "Sticky"),
+            new MenuEntry(0, "\uE8B7", "Desktop groups...", targetPage: "Groups"),
+            Act("\uE8B9", $"Desktop background: {OnOff(settings.Wallpaper.On)}...", () =>
+            {
+                HideToTray();
+                After(150, OpenWallpaper);
+            }),
             new MenuEntry(0, "", "Video editor...", targetPage: "Editor"),
             new MenuEntry(0, "", $"Dictation: {(dictation.Listening ? "LISTENING" : "OFF")}...", targetPage: "Dictation"),
 
@@ -1220,36 +1227,23 @@ public sealed partial class MainForm
         }
     }
 
-    // The file to show for a picture item (a clipboard picture is saved to
-    // a temporary file first). Null when the item is not a picture.
-    private static string? PicturePathFor(ClipItem item)
-    {
-        if (item.Kind == "files" && item.Files.Length == 1 &&
-            File.Exists(item.Files[0]) &&
-            (LocalMedia.IsImageFile(item.Files[0]) || LocalMedia.IsVideoFile(item.Files[0])))
-        {
-            return item.Files[0];
-        }
+    // A picture or video of the history: the one file behind it, if it has one.
+    private static string? MediaFileOf(ClipItem item) =>
+        item.Kind == "files" && item.Files.Length == 1 && File.Exists(item.Files[0]) &&
+        (LocalMedia.IsImageFile(item.Files[0]) || LocalMedia.IsVideoFile(item.Files[0]))
+            ? item.Files[0]
+            : null;
 
+    // A copied picture (a screenshot that went to the clipboard only) has no file: it is put with the screenshots, once.
+    private string? SaveClipPicture(ClipItem item)
+    {
         if (item.Kind != "image" || item.Png == null)
             return null;
 
         try
         {
-            string folder = Path.Combine(Path.GetTempPath(), "UtilMaster3000", "clipboard");
-            Directory.CreateDirectory(folder);
-
-            // Old pictures from earlier days are not kept.
-            foreach (string old in Directory.GetFiles(folder))
-            {
-                if (File.GetLastWriteTime(old) < DateTime.Now.AddDays(-1))
-                {
-                    try { File.Delete(old); } catch (IOException) { }
-                }
-            }
-
-            string name = $"Clipboard picture {item.PixelSize.Width}x{item.PixelSize.Height} {item.Key[^8..]}.png";
-            string path = Path.Combine(folder, name);
+            Directory.CreateDirectory(PicturesFolder);
+            string path = Path.Combine(PicturesFolder, $"picture {item.PixelSize.Width}x{item.PixelSize.Height} {item.Key[^8..]}.png");
 
             if (!File.Exists(path))
                 File.WriteAllBytes(path, item.Png);
@@ -1258,8 +1252,16 @@ public sealed partial class MainForm
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            Toast("Could not save the picture there", OffColor);
             return null;
         }
+    }
+
+    // The folder opens with the file marked in it.
+    private void ShowInFolder(string path)
+    {
+        HideToTray();
+        Launch(() => Process.Start("explorer.exe", "/select,\"" + Path.GetFullPath(path) + "\"")?.Dispose());
     }
 
     private MenuEntry ClipEntry(ClipItem item)
@@ -1323,33 +1325,35 @@ public sealed partial class MainForm
             PasteIntoPrevious();
         }
 
-        void OpenInPlayer()
-        {
-            // A picture or a video opens in the built-in player.
-            string? media = PicturePathFor(captured);
+        // The file behind a picture or video; a copied picture without one is saved with the screenshots first.
+        string? Behind() => MediaFileOf(captured) ?? SaveClipPicture(captured);
 
-            if (media == null)
-            {
-                Paste();
+        void Open()
+        {
+            if (Behind() is not string file)
                 return;
-            }
 
             HideToTray();
-            VideoPlayerForm.OpenFiles(new[] { media });
+            VideoPlayerForm.OpenFiles(new[] { file });
         }
 
-        bool isMedia = captured.Kind == "image" ||
-            (captured.Kind == "files" && captured.Files.Length == 1 &&
-             File.Exists(captured.Files[0]) &&
-             (LocalMedia.IsImageFile(captured.Files[0]) ||
-              LocalMedia.IsVideoFile(captured.Files[0])));
+        void Locate()
+        {
+            string? file = captured.Kind == "image" ? SaveClipPicture(captured) : captured.Files.FirstOrDefault(f => File.Exists(f) || Directory.Exists(f));
 
-        bool leftOpens = settings.ClipboardLeftOpens && isMedia;
+            if (file != null)
+                ShowInFolder(file);
+            else
+                Toast("That file is not there any more", OffColor);
+        }
+
+        bool isMedia = captured.Kind == "image" || MediaFileOf(captured) != null;
 
         return new MenuEntry(
             0, glyph, label,
-            run: leftOpens ? OpenInPlayer : Paste,
-            runAlt: isMedia ? (leftOpens ? Paste : OpenInPlayer) : null,
+            run: Paste,
+            runAlt: isMedia || captured.Kind == "files" ? Locate : null,
+            runDouble: isMedia ? Open : null,
             iconPath: iconPath,
             expandText: unfold,
             expandImage: item.Preview,
@@ -1464,8 +1468,9 @@ public sealed partial class MainForm
             HideToTray();
         });
 
-    private MenuEntry FileRow(FileEntry file) =>
-        ActIcon(file.IsFolder ? "" : "", file.Name,
+    private MenuEntry FileRow(FileEntry file)
+    {
+        MenuEntry row = ActIcon(file.IsFolder ? "" : "", file.Name,
             file.IsFolder ? "dir:" : file.Path,
             () =>
             {
@@ -1477,6 +1482,10 @@ public sealed partial class MainForm
 
                 OpenTarget(file.Path);
             });
+
+        // (right-click: where it is)
+        return row with { runAlt = () => ShowInFolder(file.Path) };
+    }
 
     private MenuEntry WebRow(string query)
     {
@@ -1705,15 +1714,7 @@ public sealed partial class MainForm
                     RefreshPage();
                 }));
 
-            list.Add(Act("\uE713",
-                settings.ClipboardLeftOpens
-                    ? "Left click: open in player  (right click pastes)"
-                    : "Left click: paste  (right click opens in player)", () =>
-                {
-                    settings.ClipboardLeftOpens = !settings.ClipboardLeftOpens;
-                    SaveSettings();
-                    RefreshPage();
-                }));
+            list.Add(Info("Click pastes, double-click opens, right-click shows the file"));
 
             list.Add(Act("\uE74D", "Clear history", () =>
             {
@@ -1731,6 +1732,43 @@ public sealed partial class MainForm
     // --------------------------------------------------
     // MENU ACTIONS (older string commands)
     // --------------------------------------------------
+
+    private System.Windows.Forms.Timer? clickWait;
+    private MenuEntry? clicked;
+
+    // A left click. A row with something of its own for a double-click (the clipboard's pictures and videos) waits that long
+    // for a second one before it does what a single click does; every other row acts at once.
+    private void ClickEntry(MenuEntry entry)
+    {
+        bool again = clicked != null && clicked.Index == entry.Index && clicked.Label == entry.Label;
+        clickWait?.Dispose();
+        clicked = null;
+
+        if (entry.runDouble == null)
+        {
+            ActivateEntry(entry);
+            return;
+        }
+
+        if (again)
+        {
+            entry.runDouble();
+            return;
+        }
+
+        clicked = entry;
+        System.Windows.Forms.Timer wait = clickWait = new() { Interval = Math.Min(SystemInformation.DoubleClickTime, 400) };
+        wait.Tick += (_, _) =>
+        {
+            wait.Dispose();
+            clicked = null;
+
+            // (closed meanwhile: nothing is pasted behind your back)
+            if (Visible)
+                ActivateEntry(entry);
+        };
+        wait.Start();
+    }
 
     private void ActivateEntry(MenuEntry entry)
     {

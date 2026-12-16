@@ -52,8 +52,7 @@ public sealed class IconGrid : KitControl
     // ---- smooth scrolling: one long sheet of rows that glides, instead of pages ----
     private bool smooth;
     private double offset, target;              // how far down the sheet is shown, and where it is gliding to (pixels)
-    private readonly System.Windows.Forms.Timer glide = new() { Interval = 10 };
-    private long glided;
+    private readonly FrameTimer glide = new();
     private bool thumbHeld;
     private Point mouseAt = new(-1, -1);
     private readonly System.Runtime.CompilerServices.ConditionalWeakTable<Image, Bitmap> fitted = new();
@@ -113,19 +112,14 @@ public sealed class IconGrid : KitControl
     {
         target = Math.Clamp(where, 0, Furthest);
 
-        if (!glide.Enabled && Math.Abs(target - offset) > 0.5)
-        {
-            glided = Environment.TickCount64 - 10;
+        if (Math.Abs(target - offset) > 0.5)
             glide.Start();
-        }
     }
 
     // Each frame covers a part of what is left, by the time that really passed: quick at first, soft at the end.
     private void Step()
     {
-        long now = Environment.TickCount64;
-        double passed = Math.Clamp(now - glided, 1, 60);
-        glided = now;
+        double passed = Math.Clamp(glide.Elapsed, 0.5, 60);
 
         // Carrying an icon near the top or bottom edge scrolls the sheet along.
         bool carrying = dragging && !outside;
@@ -235,6 +229,12 @@ public sealed class IconGrid : KitControl
 
     /// <summary>False: icons can not be dragged to another place.</summary>
     public bool CanReorder { get; set; } = true;
+
+    /// <summary>The colour of the names (null: the style's).</summary>
+    public Color? Ink { get; set; }
+
+    /// <summary>For a see-through (colour-keyed) window: names are smoothed in grey, without coloured edges.</summary>
+    public bool SoftText { get; set; }
 
     /// <summary>Draws what is behind the grid (a picture of the screen, say). Null: the style's background.</summary>
     public Action<Graphics, Control>? Backdrop { get; set; }
@@ -461,13 +461,33 @@ public sealed class IconGrid : KitControl
 
         if (list)
         {
-            Draw.Text(g, item.Label, Style.Font(10f), new Rectangle(tile.Right + S(14), cell.Y, cell.Right - tile.Right - S(24), cell.Height), Style.Strong,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            Rectangle row = new(tile.Right + S(14), cell.Y, cell.Right - tile.Right - S(24), cell.Height);
+
+            if (SoftText)
+                Soft(g, item.Label, Style.Font(10f), row, StringAlignment.Near);
+            else
+                Draw.Text(g, item.Label, Style.Font(10f), row, Ink ?? Style.Strong, TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
         }
         else if (ShowLabels)
         {
-            Draw.Text(g, item.Label, Style.Font(9f), new Rectangle(cell.X + S(4), tile.Bottom + S(8), cell.Width - S(8), S(22)), Style.Strong);
+            Rectangle below = new(cell.X + S(4), tile.Bottom + S(8), cell.Width - S(8), S(22));
+
+            if (SoftText)
+                Soft(g, item.Label, Style.Font(9f), below, StringAlignment.Center);
+            else
+                Draw.Text(g, item.Label, Style.Font(9f), below, Ink ?? Style.Strong);
         }
+    }
+
+    private void Soft(Graphics g, string text, Font font, Rectangle area, StringAlignment along)
+    {
+        System.Drawing.Text.TextRenderingHint before = g.TextRenderingHint;
+        g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+
+        using StringFormat format = new() { Alignment = along, LineAlignment = StringAlignment.Center, Trimming = StringTrimming.EllipsisCharacter, FormatFlags = StringFormatFlags.NoWrap };
+        using SolidBrush ink = new(Ink ?? Style.Strong);
+        g.DrawString(text, font, ink, area, format);
+        g.TextRenderingHint = before;
     }
 
     private Bitmap Fitted(Image picture, int size)
@@ -547,11 +567,8 @@ public sealed class IconGrid : KitControl
             {
                 dragAt = e.Location;
 
-                if (Gliding && !glide.Enabled)
-                {
-                    glided = Environment.TickCount64;
+                if (Gliding)
                     glide.Start();
-                }
 
                 // Beyond the grid: the others go back to their places and whoever listens shows the icon there.
                 if (DroppedOutside != null && !ClientRectangle.Contains(e.Location))

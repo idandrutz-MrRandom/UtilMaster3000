@@ -76,7 +76,7 @@ internal static class CloseAnimation
             Stopwatch clock = Stopwatch.StartNew();
             int frames = 0;
 
-            System.Windows.Forms.Timer timer = new() { Interval = 8 };
+            FrameTimer timer = new();
 
             timer.Tick += (_, _) =>
             {

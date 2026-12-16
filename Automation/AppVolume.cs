@@ -122,6 +122,57 @@ internal static class MasterVolume
 
 internal static class AppVolume
 {
+    // Last readings, for the interface thread: asking Windows (audio sessions, process lists) takes long enough there to stall the
+    // keyboard and mouse hooks, which is felt as glitching when a song changes.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, ((float Level, bool Muted)? Volume, long At)> seen = new();
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, string?> names = new();
+
+    /// <summary>Like <see cref="Get(string)"/> but never waits: the last reading now, a fresh one on the way (at most every 400 ms).</summary>
+    public static (float Level, bool Muted)? GetSoon(string process)
+    {
+        seen.TryGetValue(process, out var last);
+
+        if (Environment.TickCount64 - last.At < 400)
+            return last.Volume;
+
+        seen[process] = (last.Volume, Environment.TickCount64);
+
+        Quietly.Run(() =>
+        {
+            (float Level, bool Muted)? now = null;
+
+            try
+            {
+                now = Get(process);
+            }
+            catch (Exception ex) when (ex is COMException or InvalidCastException or InvalidOperationException)
+            {
+                // Left as it was.
+            }
+
+            seen[process] = (now, Environment.TickCount64);
+        });
+
+        return last.Volume;
+    }
+
+    /// <summary>Like <see cref="ProcessOf(string)"/> but remembered: the answer for a program does not change while it plays.</summary>
+    public static string? ProcessOfSoon(string app)
+    {
+        if (names.TryGetValue(app, out string? known))
+            return known;
+
+        // (a name that needs Windows' audio list to be told is looked up away from the interface thread; until then: none)
+        if (app.Length == 16 || app.Contains('!'))
+        {
+            names[app] = null;
+            Quietly.Run(() => names[app] = ProcessOf(app));
+            return null;
+        }
+
+        return names[app] = ProcessOf(app);
+    }
+
     /// <summary>Level (0 - 1) and mute of the program's sound, or null when it has none right now.</summary>
     public static (float Level, bool Muted)? Get(string process)
     {

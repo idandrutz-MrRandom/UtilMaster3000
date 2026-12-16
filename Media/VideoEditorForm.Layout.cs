@@ -290,7 +290,7 @@ internal sealed partial class VideoEditorForm
     // ---------------------------------------------------------------- Smooth change of arrangement
 
     private FadeGhost? layoutGhost;
-    private System.Windows.Forms.Timer? layoutFade;
+    private FrameTimer? layoutFade;
     private readonly System.Diagnostics.Stopwatch layoutClock = new();
     private int layoutFadeMs;
 
@@ -329,9 +329,9 @@ internal sealed partial class VideoEditorForm
         layoutFade.Start();
     }
 
-    private System.Windows.Forms.Timer NewLayoutFade()
+    private FrameTimer NewLayoutFade()
     {
-        System.Windows.Forms.Timer timer = new() { Interval = 8 };
+        FrameTimer timer = new();
 
         timer.Tick += (_, _) =>
         {

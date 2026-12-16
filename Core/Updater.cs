@@ -76,6 +76,10 @@ internal static class Updater
         }
     }
 
+    /// <summary>This build is a beta (its version ends in "-beta"): the finished release of the same number is an update for it.</summary>
+    public static bool IsBeta => CurrentOverride == null &&
+        (Assembly.GetEntryAssembly()?.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion?.Contains("-beta") ?? false);
+
     // 1.0.2 and 1.0.2.0 are the same version (System.Version says otherwise).
     private static Version Normalize(Version v) =>
         new(v.Major, v.Minor, Math.Max(0, v.Build), Math.Max(0, v.Revision));
@@ -205,7 +209,7 @@ internal static class Updater
 
     /// <summary>The newest real (not pre-)release that is newer than what is running.</summary>
     public static ReleaseInfo? Newer(IEnumerable<ReleaseInfo> releases) =>
-        releases.Where(r => !r.Prerelease && r.Version > Current)
+        releases.Where(r => !r.Prerelease && (r.Version > Current || (IsBeta && r.Version == Current)))
                 .OrderByDescending(r => r.Version)
                 .FirstOrDefault();
 

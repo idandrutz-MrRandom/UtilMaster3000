@@ -218,6 +218,9 @@ internal sealed class MenuButton : Control
         SetStyle(ControlStyles.UserPaint | ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer |
                  ControlStyles.ResizeRedraw | ControlStyles.Selectable, true);
 
+        // (OnMouseUp raises the click itself: the standard click as well would make it two for every one)
+        SetStyle(ControlStyles.StandardClick | ControlStyles.StandardDoubleClick, false);
+
         Cursor = Cursors.Hand;
         Height = 24;
         Font = MenuSkin.Font(8.5f);

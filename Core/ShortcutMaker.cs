@@ -59,7 +59,9 @@ internal static class ShortcutMaker
 
             link.TargetPath = target;
             link.Arguments = arguments;
-            link.IconLocation = iconLocation;
+            if (iconLocation.Length > 0)        // (none given: the target's own)
+                link.IconLocation = iconLocation;
+
             link.WorkingDirectory = Path.GetDirectoryName(target) ?? "";
             link.Save();
         }

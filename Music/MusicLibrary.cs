@@ -426,10 +426,7 @@ internal sealed class MusicLibrary
 
         args.AddRange(YtDlp.OutputName(folder));
 
-        int limit = NetworkLimiter.DownloadLimitKb(0);
-
-        if (limit > 0)
-            args.AddRange(new[] { "-r", limit + "K" });
+        DownloadGate.Limit(args, 2);        // (shared with every other download)
 
         args.Add("https://www.youtube.com/watch?v=" + song.VideoId);
 

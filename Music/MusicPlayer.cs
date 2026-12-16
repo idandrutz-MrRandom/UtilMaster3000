@@ -93,6 +93,36 @@ internal sealed class MusicPlayer
         Changed?.Invoke();
     }
 
+    // Shuffle plays every song once before any comes again, and never the same one twice in a row.
+    private readonly HashSet<Song> heard = new();
+    private SongList? deckOf;
+
+    private int FromTheDeck(List<Song> songs, int at)
+    {
+        if (deckOf != List)
+        {
+            heard.Clear();
+            deckOf = List;
+        }
+
+        if (at >= 0)
+            heard.Add(songs[at]);
+
+        List<int> left = Enumerable.Range(0, songs.Count).Where(i => i != at && !heard.Contains(songs[i])).ToList();
+
+        if (left.Count == 0)
+        {
+            heard.Clear();
+
+            if (at >= 0)
+                heard.Add(songs[at]);
+
+            left = Enumerable.Range(0, songs.Count).Where(i => i != at).ToList();
+        }
+
+        return left[Shuffler.Below(left.Count)];
+    }
+
     public void Skip(int way, bool atEnd = false)
     {
         if (List == null || Current == null)
@@ -127,8 +157,7 @@ internal sealed class MusicPlayer
 
         if (Settings.Shuffle && way > 0 && songs.Count > 1)
         {
-            do next = random.Next(songs.Count);
-            while (next == at);
+            next = FromTheDeck(songs, at);
         }
         else
         {

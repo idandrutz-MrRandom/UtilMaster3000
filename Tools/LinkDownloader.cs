@@ -170,13 +170,7 @@ internal static class LinkDownloader
             });
         }
 
-        int limitKb = NetworkLimiter.DownloadLimitKb(0);
-
-        if (limitKb > 0)
-        {
-            args.Add("-r");
-            args.Add(limitKb + "K");
-        }
+        DownloadGate.Limit(args, 1);        // (shared with every other download)
 
         string? ffmpeg = FfmpegRecorder.FindFfmpeg();
 

@@ -56,7 +56,7 @@ internal sealed class StreamProxy : IDisposable
 
     private readonly HttpClient http = SharedHttp;
     private sealed record Target(
-        string Url, Dictionary<string, string>? Headers, BridgeSpec? Bridge);
+        string Url, Dictionary<string, string>? Headers, BridgeSpec? Bridge, long Pace = 0);     // Pace: most bytes a second (0: as fast as it comes)
 
     private readonly ConcurrentDictionary<string, Target> targets = new();
     private readonly CancellationTokenSource stop = new();
@@ -101,15 +101,7 @@ internal sealed class StreamProxy : IDisposable
     public string RegisterBridge(BridgeSpec spec)
     {
         // YouTube inputs go through this proxy too (chunked, read ahead).
-        spec = spec with
-        {
-            Inputs = spec.Inputs
-                .Select(i => i.Source.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
-                             ChunkedLength(i.Source) != null
-                    ? new BridgeInput(Register(i.Source, i.Headers), null)
-                    : i)
-                .ToList()
-        };
+        spec = ThroughHere(spec);
 
         // Start every input's first piece downloading together.
         Warm(spec.Inputs.Select(i => (i.Source, i.Headers)));
@@ -118,6 +110,87 @@ internal sealed class StreamProxy : IDisposable
         targets[token] = new Target("", null, spec);
 
         return $"{prefix}{token}.mp4";
+    }
+
+    private BridgeSpec ThroughHere(BridgeSpec spec, long pace = 0) => spec with
+    {
+        Inputs = spec.Inputs
+            .Select(i => i.Source.StartsWith("http", StringComparison.OrdinalIgnoreCase) &&
+                         ChunkedLength(i.Source) != null
+                ? new BridgeInput(Paced(Register(i.Source, i.Headers), pace), null)
+                : i)
+            .ToList()
+    };
+
+    private string Paced(string address, long pace)
+    {
+        if (pace > 0)
+        {
+            string token = Path.GetFileNameWithoutExtension(new Uri(address).AbsolutePath);
+
+            if (targets.TryGetValue(token, out Target? target))
+                targets[token] = target with { Pace = pace };
+        }
+
+        return address;
+    }
+
+    /// <summary>
+    /// The whole video as an ordinary file, before anyone asks to see it; null when it failed or was cancelled.
+    /// <paramref name="pace"/> is the most bytes a second to fetch (0: as fast as it comes).
+    /// </summary>
+    public async Task<string?> PreloadAsync(BridgeSpec spec, long pace, CancellationToken ct)
+    {
+        string? exe = FfmpegRecorder.FindFfmpeg();
+
+        if (exe == null)
+            return null;
+
+        string folder = Path.Combine(Path.GetTempPath(), "UtilMaster3000-stream");
+        Directory.CreateDirectory(folder);
+        string file = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".kept.mp4");
+
+        // (ffmpeg's own "-readrate" is not used: with a picture and a sound input it stalled for good)
+        List<string> args = ThroughHere(spec with { StartSeconds = 0 }, pace).BuildArguments(file).ToList();
+
+        // (an ordinary file, not the live kind the player is streamed)
+        args[args.IndexOf("-movflags") + 1] = "+faststart";
+
+        ProcessStartInfo info = new(exe) { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
+
+        foreach (string a in args)
+            info.ArgumentList.Add(a);
+
+        System.Diagnostics.Stopwatch took = System.Diagnostics.Stopwatch.StartNew();
+        using Process process = Process.Start(info)!;
+        ChildJob.Add(process);
+
+        try { process.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+
+        string said = "";
+        process.ErrorDataReceived += (_, e) =>
+        {
+            // (the "-progress" lines are of no use here: what is left is what went wrong)
+            if (e.Data != null && !e.Data.Contains('='))
+                said = e.Data;
+        };
+        process.BeginErrorReadLine();
+
+        using (ct.Register(() => { try { process.Kill(true); } catch { } }))
+            await process.WaitForExitAsync(CancellationToken.None);
+
+        if (process.ExitCode == 0 && !ct.IsCancellationRequested && File.Exists(file))
+        {
+            KeptFiles.Add(file);
+            StreamLog.Write("proxy", $"loaded ahead: {new FileInfo(file).Length >> 20} MB in {took.Elapsed.TotalSeconds:0.0} s");
+            return file;
+        }
+
+        if (!ct.IsCancellationRequested)
+            StreamLog.Write("proxy", $"loading ahead failed (ffmpeg {process.ExitCode}): {said}");
+
+        try { File.Delete(file); } catch { }
+        return null;
     }
 
     private async Task AcceptLoop()
@@ -396,12 +469,21 @@ internal sealed class StreamProxy : IDisposable
 
                     // Under the ceiling while you are in another program.
                     await NetworkLimiter.ThrottleAsync(n, token);
+
+                    // (something loaded ahead of time may be held to a slower pace, to leave the line to a game)
+                    if (target.Pace > 0)
+                    {
+                        double early = collected.Length / (double)target.Pace - attemptClock.Elapsed.TotalSeconds;
+
+                        if (early > 0.02)
+                            await Task.Delay(TimeSpan.FromSeconds(Math.Min(2, early)), token);
+                    }
                 }
 
                 byte[] data = collected.ToArray();
 
                 // Speed of this successful request (retries and waits excluded).
-                if (data.Length >= 1_500_000)
+                if (data.Length >= 1_500_000 && target.Pace == 0)
                     NoteSpeed(data.Length, attemptClock.Elapsed.TotalSeconds);
                 Note($"chunk {from / 1024}K+{data.Length / 1024}K ({MimeFromUrl(target.Url)})");
                 return data;
@@ -516,8 +598,9 @@ internal sealed class StreamProxy : IDisposable
         output.Close();
     }
 
-    // How much converted video may wait in memory for the player (a few minutes).
-    internal static long ReadAheadBytes = 150L * 1024 * 1024;
+    // How much converted video may wait in memory for the player. Small: the converter's file holds the rest, and a large amount
+    // here was a memory spike with every video.
+    internal static long ReadAheadBytes = 16L * 1024 * 1024;
 
     // ---- how fast is YouTube answering on this connection? (megabits per second) ----
 
@@ -752,9 +835,9 @@ internal sealed class StreamProxy : IDisposable
 
             try
             {
-                // Converting the picture (not just copying it) must keep ahead of playback,
-                // so it gets a normal share of the processor; copying is light work.
-                process.PriorityClass = spec.CopyVideo ? ProcessPriorityClass.BelowNormal : ProcessPriorityClass.Normal;
+                // Always below normal: converting the picture takes every core, and at normal priority it froze typing and
+                // games while a video loaded. It writes ahead of the player to a file, so it still keeps up.
+                process.PriorityClass = ProcessPriorityClass.BelowNormal;
             }
             catch
             {
@@ -762,6 +845,14 @@ internal sealed class StreamProxy : IDisposable
             }
 
             BridgeRun run = new(process, outer, outputFile);
+
+            // A conversion from the start holds the whole video: kept as a file once done (see Keep).
+            if (spec.StartSeconds <= 0.5)
+            {
+                run.keeper = exe;
+                process.Exited += (_, _) => run.Keep();
+                process.EnableRaisingEvents = true;
+            }
 
             process.ErrorDataReceived += (_, e) =>
             {
@@ -798,7 +889,7 @@ internal sealed class StreamProxy : IDisposable
         {
             try
             {
-                byte[] buffer = new byte[128 * 1024];
+                byte[] buffer = new byte[64 * 1024];    // (under .NET's "large object" size: the pieces are cheap to clear up)
                 int read;
                 bool first = true;
                 FileStream? body = null;
@@ -912,6 +1003,65 @@ internal sealed class StreamProxy : IDisposable
             }
         }
 
+        // ---- the finished conversion as an ordinary video file, to jump about in ----
+        // Going back used to start the conversion again at the new place, where the picture can only be cut at a keyframe but the
+        // sound starts exactly there: the two came out seconds apart. A song is converted within seconds, so it is kept and sought.
+
+        private string? keeper;         // ffmpeg, when this run started at the beginning
+        private string? kept;
+        private Task? keeping;
+
+        public string? Kept => Volatile.Read(ref kept);
+
+        private void Keep()
+        {
+            lock (this)
+            {
+                try
+                {
+                    // (not a film or a many-hour stream: copying that would be a lot of disk work for a rare jump back)
+                    if (keeper == null || keeping != null || !ffmpeg.HasExited || ffmpeg.ExitCode != 0 ||
+                        new FileInfo(outputFile) is not { Exists: true, Length: < 700L * 1024 * 1024 })
+                        return;
+                }
+                catch (InvalidOperationException)
+                {
+                    return;         // already let go
+                }
+
+                string exe = keeper, file = Path.ChangeExtension(outputFile, ".kept.mp4");
+
+                keeping = Task.Run(() =>
+                {
+                    try
+                    {
+                        ProcessStartInfo info = new(exe) { UseShellExecute = false, CreateNoWindow = true };
+
+                        foreach (string a in new[] { "-hide_banner", "-loglevel", "error", "-y", "-i", outputFile, "-c", "copy", "-movflags", "+faststart", file })
+                            info.ArgumentList.Add(a);
+
+                        using Process copy = Process.Start(info)!;
+                        ChildJob.Add(copy);
+
+                        try { copy.PriorityClass = ProcessPriorityClass.BelowNormal; } catch { }
+
+                        copy.WaitForExit();
+
+                        if (copy.ExitCode == 0)
+                        {
+                            Volatile.Write(ref kept, file);
+                            KeptFiles.Add(file);
+                            StreamLog.Write("bridge", "kept as a file: going back no longer converts it again");
+                        }
+                    }
+                    catch (Exception ex)
+                    {
+                        StreamLog.Write("bridge", "could not keep the file: " + ex.Message);
+                    }
+                });
+            }
+        }
+
         public void Taken(int bytes) => Interlocked.Add(ref buffered, -bytes);
 
         public CancellationToken Token => cts.Token;
@@ -937,19 +1087,37 @@ internal sealed class StreamProxy : IDisposable
                 // Already finished.
             }
 
+            // (the whole video handed over: the run ends here, at times before its end was noticed)
+            Keep();
             RunningBridges.TryRemove(processId, out _);
-            ffmpeg.Dispose();
 
-            try
+            lock (this)
+                ffmpeg.Dispose();
+
+            void Delete()
             {
-                File.Delete(outputFile);
+                try
+                {
+                    File.Delete(outputFile);
+                }
+                catch
+                {
+                    // Still open for a moment: removed by the next cleanup.
+                }
             }
-            catch
-            {
-                // Still open for a moment: removed by the next cleanup.
-            }
+
+            if (keeping is { } copying)
+                copying.ContinueWith(_ => Delete());
+            else
+                Delete();
         }
     }
+
+    // The kept copies of finished videos: removed when the player closes (and by the next cleanup otherwise).
+    private static readonly System.Collections.Concurrent.ConcurrentBag<string> KeptFiles = new();
+
+    /// <summary>The whole of the video being served as a local file, once it is converted; null otherwise.</summary>
+    public string? KeptCopy => currentRun?.Kept;
 
     private volatile BridgeRun? currentRun;
 
@@ -1035,6 +1203,18 @@ internal sealed class StreamProxy : IDisposable
 
         foreach (BridgeRun run in prepared.Values)
             run.Dispose();
+
+        foreach (string file in KeptFiles)
+        {
+            try
+            {
+                File.Delete(file);
+            }
+            catch
+            {
+                // Still open: the next cleanup.
+            }
+        }
 
         try
         {
@@ -1125,6 +1305,7 @@ internal sealed record BridgeSpec(
             a.AddRange(new[]
             {
                 "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
+                "-threads", Math.Max(2, Environment.ProcessorCount / 2).ToString(),    // (half the cores: the rest stay free for typing and games)
                 "-pix_fmt", "yuv420p", "-vf", "scale=min(1920\\,iw):-2"
             });
         }

@@ -118,7 +118,7 @@ internal static class OpenAnimation
         Stopwatch clock = Stopwatch.StartNew();
         int frames = 0;
 
-        System.Windows.Forms.Timer timer = new() { Interval = 8 };
+        FrameTimer timer = new();
 
         timer.Tick += (_, _) =>
         {
@@ -161,7 +161,7 @@ internal static class OpenAnimation
             }
 
             Stopwatch away = Stopwatch.StartNew();
-            System.Windows.Forms.Timer fadeOut = new() { Interval = 8 };
+            FrameTimer fadeOut = new();
 
             fadeOut.Tick += (_, _) =>
             {

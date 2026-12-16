@@ -438,6 +438,10 @@ internal static class YtDlp
     private static readonly SemaphoreSlim PrefetchGate = new(1, 1);
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, bool> PrefetchStarted = new();
 
+    // Videos that could not be prepared, and when: not prepared again for a while. A deleted video left in a playlist was looked up
+    // at every song change (each lookup unpacks yt-dlp, and the virus scanner reads all of it). Playing it still tries.
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTime> PrefetchFailed = new();
+
     /// <summary>Resolves a video's stream ahead of time so it starts at once.</summary>
     public static void Prefetch(string videoId, int maxHeight)
     {
@@ -445,6 +449,7 @@ internal static class YtDlp
 
         if ((PlanCache.TryGetValue(key, out var cached) && cached.Expires > DateTime.UtcNow) ||
             videoId.StartsWith("loc_") ||
+            PrefetchFailed.TryGetValue(videoId, out DateTime failed) && DateTime.UtcNow - failed < TimeSpan.FromHours(2) ||
             DateTime.UtcNow < blockedUntil)
         {
             return;
@@ -452,6 +457,10 @@ internal static class YtDlp
 
         Prefetching.GetOrAdd(key, _ => Task.Run(async () =>
         {
+            // While you are in another program (a game) this waits until the song change is over, so the two do not add up.
+            if (!NetworkLimiter.AppInFront)
+                await Task.Delay(20_000);
+
             await PrefetchGate.WaitAsync();
             PrefetchStarted[key] = true;
 
@@ -477,6 +486,7 @@ internal static class YtDlp
             catch
             {
                 // It will be resolved again (and report the error) on play.
+                PrefetchFailed[videoId] = DateTime.UtcNow;
             }
             finally
             {
@@ -991,7 +1001,7 @@ internal static class YtDlp
         string videoId,
         string folder,
         int maxHeight,
-        int rateKb,
+        int parallel,
         Action<DownloadProgress> progress,
         CancellationToken ct)
     {
@@ -1020,14 +1030,8 @@ internal static class YtDlp
             args.Add(Path.GetDirectoryName(ffmpeg)!);
         }
 
-        // Your own limit, lowered to the ceiling when you are in another program.
-        rateKb = NetworkLimiter.DownloadLimitKb(rateKb);
-
-        if (rateKb > 0)
-        {
-            args.Add("-r");
-            args.Add(rateKb + "K");
-        }
+        // The download limit, shared by everything that downloads.
+        DownloadGate.Limit(args, parallel);
 
         args.Add("https://www.youtube.com/watch?v=" + videoId);
 
@@ -1109,7 +1113,8 @@ internal static class YtDlp
     {
         async Task<List<SubtitleTrack>> Run(string? cookies)
         {
-            List<string> args = new() { "--no-playlist", "--no-warnings", "--skip-download", "--dump-json" };
+            // (only the subtitle list is wanted: signed in, yt-dlp often finds no video format and gave up over it)
+            List<string> args = new() { "--no-playlist", "--no-warnings", "--skip-download", "--dump-json", "--ignore-no-formats-error" };
 
             if (cookies != null)
             {
@@ -1217,7 +1222,7 @@ internal static class YtDlp
             {
                 List<string> args = new()
                 {
-                    "--no-playlist", "--no-warnings", "--skip-download",
+                    "--no-playlist", "--no-warnings", "--skip-download", "--ignore-no-formats-error",
                     track.Auto ? "--write-auto-subs" : "--write-subs",
                     "--sub-langs", track.Language,
                     "--sub-format", track.Ext,
