@@ -3,8 +3,7 @@
 Newest first. Each version is a "## version - date" heading followed by "- " lines;
 this file is built into the program and shown in About > Updates > Update log.
 
-## 1.0.5 - 2026-12-11
-- This is a beta of 1.0.5: the finished release is offered to it as an update
+## 1.0.5 - 2026-12-16
 - Fixed: the menu-style buttons in every window raised a click twice for every real click
 - Fixed: a UtilTube video that would not load now tries another upload with the same title (a song most of all) before it asks or skips
 - Changed: the program no longer pushes its own memory out while you use other programs or play a video (that caused freezes), and a streamed video keeps far less in memory; it shows somewhat more memory in Task Manager when idle
